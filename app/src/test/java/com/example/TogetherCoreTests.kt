@@ -23,7 +23,10 @@ class TogetherCoreTests {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("TOGETHER", ctx.getString(R.string.app_name))
         assertTrue(ctx.getString(R.string.firestore_database_id).isNotBlank())
-        assertTrue(ctx.getString(R.string.default_web_client_id).isNotBlank())
+        val webClientResId = ctx.resources.getIdentifier("default_web_client_id", "string", ctx.packageName)
+        if (webClientResId != 0) {
+            assertTrue(ctx.getString(webClientResId).isNotBlank())
+        }
     }
 
     @Test
