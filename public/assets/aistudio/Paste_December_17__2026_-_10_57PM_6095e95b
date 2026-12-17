@@ -1,0 +1,1257 @@
+PROJECT: TOGETHER – GLOBAL PRESENCE PLATFORM
+
+Complete Production-Ready Android Application – Full Development Specification
+
+Build a complete, premium, secure, production-ready Android application named:
+
+TOGETHER – Global Presence Platform
+
+The goal is to create a next-generation global communication and collaboration platform combining the best features of WhatsApp, WhatsApp Plus, Telegram, secure messaging applications, video conferencing platforms, and AI-powered communication systems.
+
+This must be a complete, genuinely functional Android application.
+
+Do not create only a UI prototype, landing page, static demo, or collection of non-functional screens.
+
+Every important button, menu, setting, authentication process, messaging feature, and communication feature must be connected to a working implementation.
+
+The application must have a professional architecture, reliable backend, secure authentication, proper database integration, and a working GitHub Actions APK build system.
+
+---
+
+1. TECHNOLOGY AND DEVELOPMENT ARCHITECTURE
+
+Use a modern Android development architecture.
+
+Preferred technologies:
+
+- Kotlin.
+- Jetpack Compose.
+- Android SDK.
+- Material 3 design.
+- Firebase Authentication.
+- Cloud Firestore or an appropriate real-time database.
+- Firebase Cloud Messaging.
+- Firebase Storage or encrypted object storage.
+- Secure backend APIs.
+- Signal Protocol for end-to-end encrypted messaging.
+- WebRTC for voice and video communication.
+- Gemini API for AI functionality.
+- Android Keystore for secure local key storage.
+- GitHub for source control.
+- GitHub Actions for automated builds.
+
+Use a modular and maintainable architecture.
+
+Separate the application into appropriate modules:
+
+1. Authentication.
+2. User Profiles.
+3. Contacts.
+4. Messaging.
+5. Encryption.
+6. Voice Messages.
+7. Voice Calling.
+8. Video Calling.
+9. AI Integration.
+10. Together Watch.
+11. Dual Screen.
+12. Whiteboard.
+13. Notifications.
+14. Privacy.
+15. Security.
+16. Application Settings.
+17. Customer Support.
+18. Backend Integration.
+
+Use clean architecture and proper error handling.
+
+Do not put sensitive API keys, private encryption keys, or service credentials inside the Android application.
+
+2. APPLICATION BRANDING AND VISUAL DESIGN
+
+Create a premium, futuristic, elegant interface.
+
+Brand name:
+
+TOGETHER
+
+Tagline:
+
+Global Presence Platform
+
+Visual identity:
+
+- Deep navy and black backgrounds.
+- Purple and violet gradients.
+- Teal and turquoise accents.
+- Modern typography.
+- Elegant icons.
+- Smooth transitions.
+- Rounded cards and buttons.
+- Professional chat bubbles.
+- Beautiful loading animations.
+- Consistent spacing.
+- Responsive layouts.
+
+Create a professional application logo and splash screen.
+
+The entire application must maintain a consistent visual identity.
+
+Include both:
+
+- Dark Mode.
+- Light Mode.
+
+Allow users to customize the interface later through application settings.
+
+3. SPLASH SCREEN AND ONBOARDING
+
+Create an attractive splash screen displaying the TOGETHER logo.
+
+After the splash screen, show an onboarding experience explaining the main features:
+
+- Secure Messaging.
+- End-to-End Encryption.
+- Voice and Video Calls.
+- Dual Screen Mode.
+- Together Watch.
+- Shared Gemini AI.
+- Live Whiteboard.
+- Global Communication.
+
+Include an option to skip onboarding.
+
+Display a clear and professional welcome screen.
+
+4. COMPLETE AUTHENTICATION AND LOGIN SYSTEM
+
+Authentication must be real and fully functional.
+
+Implement:
+
+Google Sign-In
+
+- Sign in with Google.
+- Firebase Authentication.
+- Correct Google OAuth configuration.
+- Correct Web Client ID and Android OAuth Client configuration.
+- SHA-1 fingerprint configuration.
+- SHA-256 fingerprint configuration.
+- Proper google-services.json integration.
+- Persistent authentication sessions.
+- Secure logout.
+- Session expiration handling.
+- Authentication error messages.
+- Account recovery.
+
+The Google Sign-In button must actually open Google's account selection interface.
+
+Do not use fake login buttons or simulated authentication.
+
+Additional Login Options
+
+Provide:
+
+- Google Sign-In.
+- Phone number authentication.
+- OTP verification.
+- Country code selector.
+- International phone number support.
+- Account recovery.
+
+Allow users to link multiple supported authentication methods to the same account securely.
+
+Two-Step Verification (2FA)
+
+Provide an optional but strongly recommended additional security layer.
+
+Implement Google Authenticator support using TOTP.
+
+Include:
+
+- Enable two-step verification.
+- Disable two-step verification.
+- QR code generation.
+- Manual secret key setup.
+- Six-digit verification.
+- Backup recovery codes.
+- Regenerate recovery codes.
+- Verify authenticator setup.
+- New-device security verification.
+- Security notifications.
+
+Use secure TOTP implementation and protect recovery information.
+
+Profile Creation
+
+After successful registration, automatically open the profile setup screen.
+
+Users must be able to:
+
+- Upload profile picture.
+- Set display name.
+- Create unique @username.
+- Link international phone number.
+- Add biography.
+- Select country.
+- Set profile status.
+- Add profile information.
+- Customize profile appearance.
+
+Do not require users to repeat profile setup every time they log in.
+
+Save profile information securely.
+
+5. COMPLETE HOME SCREEN AND TOP NAVIGATION MENU
+
+Create a professional home screen with a dedicated top navigation menu.
+
+The top menu must provide access to:
+
+- My Account.
+- My Profile.
+- Contacts.
+- New Chat.
+- Groups.
+- Calls.
+- Notifications.
+- Saved Messages.
+- Privacy.
+- Security.
+- Application Settings.
+- Customer Support.
+- About TOGETHER.
+
+Create a dedicated Accounts section.
+
+Accounts Section
+
+Users should be able to:
+
+- View account information.
+- Edit profile.
+- Manage linked Google account.
+- Manage phone numbers.
+- Manage usernames.
+- View active devices.
+- Manage login sessions.
+- Manage two-step verification.
+- Review security activity.
+- Log out from individual devices.
+- Log out from all devices.
+- Request account deletion.
+
+Provide a clear account management interface.
+
+6. CONTACTS AND GLOBAL USER DISCOVERY
+
+Create a complete contact discovery system.
+
+Users should be able to find people through:
+
+- Unique @username.
+- International phone number.
+- Contact synchronization.
+- Search.
+- QR code.
+- Invitation links.
+
+Include:
+
+- Add contact.
+- Send friend request.
+- Accept or reject request.
+- Remove contact.
+- Block contact.
+- Report contact.
+- Contact profile preview.
+- Online status where permitted.
+
+Contact synchronization must require user permission.
+
+Provide privacy controls for discoverability.
+
+7. ADVANCED END-TO-END ENCRYPTED MESSAGING
+
+THIS IS ONE OF THE MOST IMPORTANT REQUIREMENTS.
+
+Implement genuine end-to-end encryption for private human-to-human conversations.
+
+Use an established and independently reviewed cryptographic protocol such as the Signal Protocol.
+
+Do not invent a custom encryption protocol.
+
+Encryption Requirements
+
+- Encrypt messages on the sender's device.
+- Decrypt messages only on authorized recipient devices.
+- The backend must not have access to plaintext private messages.
+- Use secure key generation.
+- Use authenticated key exchange.
+- Support forward secrecy.
+- Support post-compromise security where supported by the selected protocol.
+- Support identity verification.
+- Support key rotation.
+- Support secure device linking.
+- Protect encryption keys using Android Keystore where appropriate.
+- Handle device changes and revoked devices.
+- Encrypt message attachments before uploading them.
+- Encrypt locally stored message content.
+- Protect backups using appropriate encryption.
+
+Group Encryption
+
+Support properly designed group encryption.
+
+Group members should only be able to access messages they are authorized to receive.
+
+Implement secure membership changes and key updates.
+
+Security Verification
+
+Provide:
+
+- Safety number or identity verification.
+- QR-based identity verification.
+- Security code comparison.
+- New-device security alerts.
+- Verification status.
+
+Never claim that end-to-end encryption is implemented if the actual architecture does not support it.
+
+8. COMPLETE REAL-TIME MESSAGING SYSTEM
+
+Implement a complete chat experience.
+
+Basic Messaging
+
+- One-to-one conversations.
+- Group chats.
+- Real-time message delivery.
+- Text messages.
+- Emoji.
+- Stickers.
+- GIF support.
+- Images.
+- Videos.
+- Documents.
+- PDFs.
+- Contact sharing.
+- Location sharing.
+- Voice messages.
+- Message reactions.
+
+Advanced Messaging
+
+- Reply to messages.
+- Forward messages.
+- Edit sent messages.
+- Delete messages.
+- Delete for everyone where supported.
+- Pin messages.
+- Multiple pinned messages.
+- Star messages.
+- Save important messages.
+- Search messages.
+- Search within conversations.
+- Copy messages.
+- Share messages.
+- Message scheduling.
+- Draft saving.
+- Disappearing messages.
+- Message translation.
+- Conversation export where appropriate.
+- Chat backup and restore.
+
+Message Status
+
+Implement:
+
+- Sending.
+- Sent.
+- Delivered.
+- Read.
+
+Allow users to control visibility of read receipts through privacy settings.
+
+9. SPECIAL CHAT COMPOSER – TWO INDEPENDENT SEND BUTTONS
+
+THIS IS A UNIQUE AND MANDATORY FEATURE OF TOGETHER.
+
+The chat composer must contain TWO separate sending buttons.
+
+Both buttons must have independent functionality.
+
+The user must be able to choose whether a message goes to the human recipient or to AI.
+
+Chat Composer Design
+
+At the bottom of every conversation, provide:
+
+- Message input field.
+- Attachment button.
+- Emoji button.
+- Voice recording button.
+- Normal Send button.
+- Separate Send to AI button.
+
+Example layout:
+
+[ Type your message here... ]
+
+[ Attachment ] [ Emoji ] [ Voice ]
+
+[ Send to Person ] [ Send to AI ✨ ]
+
+Use clearly distinguishable colors and icons.
+
+The AI button should have a purple or teal AI-inspired design.
+
+BUTTON 1: SEND TO PERSON
+
+When the user writes a message and presses Send to Person:
+
+1. Send the message directly to the human recipient of the currently open conversation.
+2. Encrypt it using the end-to-end encryption system.
+3. Deliver it through the normal messaging backend.
+4. Show normal message delivery status.
+5. Apply the recipient's privacy settings.
+6. Display the message as a normal human chat bubble.
+
+The message must not automatically be sent to AI.
+
+BUTTON 2: SEND TO AI
+
+When the user writes a message and presses Send to AI:
+
+1. Send the message to the configured Gemini AI backend.
+2. Do not send it as a normal human-to-human message.
+3. Process the request through the AI service.
+4. Generate an AI response.
+5. Display the AI response directly inside the SAME open conversation.
+6. Show the response as a separate AI message bubble.
+7. Include a clear AI label and icon.
+8. Allow follow-up questions.
+9. Maintain appropriate AI context for that conversation.
+10. Allow the user to copy, share, or forward AI responses.
+
+The user must not have to open another AI screen or leave the conversation.
+
+The AI response must appear in chronological order alongside the conversation messages.
+
+AI MESSAGE APPEARANCE
+
+Differentiate between:
+
+- Normal messages from the user.
+- Messages from the human recipient.
+- Responses generated by TOGETHER AI.
+
+Use a distinct AI icon and label.
+
+AI CONTEXT AND CONVERSATION MANAGEMENT
+
+Each conversation should have its own AI context.
+
+Provide options to:
+
+- Start a new AI session.
+- Continue an existing AI session.
+- Clear AI conversation history.
+- Share selected human conversation messages with AI.
+- Ask AI to summarize selected messages.
+- Translate selected messages.
+- Explain a particular message.
+- Generate a suggested reply.
+
+Do not automatically expose the entire human conversation to AI.
+
+Only transmit the message and context explicitly selected by the user.
+
+AI PRIVACY AND ENCRYPTION
+
+This distinction is essential:
+
+Normal person-to-person messages must remain end-to-end encrypted.
+
+When a user presses Send to AI, the selected content is intentionally transmitted to the AI service for processing.
+
+Clearly explain this to the user.
+
+AI-processed content must not be falsely represented as end-to-end encrypted between the two human participants.
+
+Store AI content securely and apply appropriate access controls.
+
+10. VOICE MESSAGING SYSTEM
+
+Implement a complete voice message feature.
+
+Users should be able to:
+
+- Record audio messages.
+- Send audio messages.
+- Cancel recordings.
+- Delete unsent recordings.
+- Play and pause audio.
+- Change playback speed.
+- View audio waveforms.
+- See recording duration.
+- Download voice messages where permitted.
+- Replay voice messages.
+- Control automatic playback.
+
+Provide a professional voice recording interface.
+
+Voice Message Encryption
+
+Encrypt recorded audio before uploading it.
+
+Use authenticated encryption and secure key management.
+
+Only authorized recipients should be able to decrypt private voice messages.
+
+11. ENCRYPTED VOICE CALLING
+
+Implement real-time one-to-one voice calls.
+
+Features:
+
+- Start voice calls from chat.
+- Receive incoming calls.
+- Accept calls.
+- Reject calls.
+- End calls.
+- Mute microphone.
+- Speakerphone.
+- Call duration.
+- Connection status.
+- Call history.
+- Missed call notifications.
+- Incoming call notifications.
+
+Use WebRTC.
+
+Implement secure media transport using DTLS-SRTP and appropriate secure signaling.
+
+Protect call establishment and session authentication.
+
+Where true end-to-end call encryption is claimed, ensure the actual architecture provides it.
+
+12. ENCRYPTED VIDEO CALLING
+
+Implement real-time video calls.
+
+Features:
+
+- One-to-one video calls.
+- Group video calls.
+- Front camera.
+- Rear camera.
+- Camera on/off.
+- Microphone mute/unmute.
+- Speaker controls.
+- Full-screen video.
+- Picture-in-picture where supported.
+- Call duration.
+- Connection quality.
+- Incoming call notifications.
+- Missed call history.
+- Call reconnection.
+
+Use WebRTC with properly configured encrypted media transport.
+
+Request Android camera and microphone permissions correctly.
+
+Provide a beautiful and professional calling interface.
+
+13. ADVANCED PRIVACY AND WHATSAPP PLUS-INSPIRED FEATURES
+
+Create a dedicated section named:
+
+Advanced Privacy & Customization
+
+These features should be independently configurable.
+
+Read Receipt Controls
+
+- Enable or disable blue ticks.
+- Hide read receipts.
+- Control delivery indicators where technically possible.
+- Hide last seen.
+- Hide online status.
+- Hide typing indicators.
+- Hide recording indicators.
+- Individual privacy controls for selected contacts where possible.
+
+Explain any limitations in group chats or delivery protocols.
+
+Advanced Chat Privacy
+
+- Hide selected chats.
+- Lock chats using PIN.
+- Lock chats using fingerprints.
+- Lock chats using supported biometrics.
+- Hide notification previews.
+- Disappearing messages.
+- Restrict profile picture visibility.
+- Restrict About visibility.
+- Control group invitations.
+- Block users.
+- Report users.
+- Screenshot protection where Android supports it.
+- Privacy alerts where supported.
+
+WhatsApp Plus-Inspired Customization
+
+- Custom chat themes.
+- Custom wallpapers.
+- Custom fonts.
+- Custom font sizes.
+- Message bubble styles.
+- Incoming message colors.
+- Outgoing message colors.
+- Custom notification sounds.
+- Custom chat icons.
+- Custom interface colors.
+- Custom app themes.
+- Per-contact customization.
+- Per-chat customization.
+- Custom emoji and stickers.
+
+Additional Advanced Features
+
+- Anti-delete message functionality where technically possible.
+- Anti-delete status functionality where technically possible.
+- Scheduled messages.
+- Automatic replies.
+- Multiple pinned conversations.
+- Individual notification settings.
+- Media auto-download controls.
+- Data saver mode.
+- Chat locking.
+- Custom privacy profiles.
+
+Do not implement features by secretly bypassing other users' security or Android platform restrictions.
+
+14. COMPLETE APPLICATION SETTINGS
+
+A full professional Settings section is mandatory.
+
+Do not leave the application without proper settings.
+
+Create the following categories:
+
+A. Account Settings
+
+- Edit personal information.
+- Edit profile picture.
+- Change display name.
+- Manage username.
+- Manage phone number.
+- Manage linked Google account.
+- Account recovery.
+- Account deletion.
+- Export account information.
+
+B. Privacy Settings
+
+- Last seen.
+- Online visibility.
+- Read receipts.
+- Typing indicators.
+- Profile picture visibility.
+- About visibility.
+- Group privacy.
+- Blocked contacts.
+- Chat locking.
+- Disappearing messages.
+
+C. Security Settings
+
+- Two-step verification.
+- Google Authenticator.
+- Backup recovery codes.
+- Active devices.
+- Active sessions.
+- Device management.
+- Biometric lock.
+- Security alerts.
+- Identity verification.
+- Logout from all devices.
+
+D. Chat Settings
+
+- Default chat wallpaper.
+- Font size.
+- Message bubble style.
+- Chat themes.
+- Enter-to-send.
+- Message preview.
+- Media auto-download.
+- Voice message settings.
+- Chat backup.
+- Restore chats.
+- AI chat settings.
+
+E. Notification Settings
+
+- Private message notifications.
+- Group notifications.
+- Voice call notifications.
+- Video call notifications.
+- Custom sounds.
+- Vibration.
+- Notification previews.
+- Contact-specific notifications.
+- AI response notifications.
+
+F. Appearance Settings
+
+- Dark mode.
+- Light mode.
+- System default.
+- Accent color.
+- Purple theme.
+- Teal theme.
+- Custom theme.
+- Font style.
+- Font size.
+- Chat appearance.
+
+G. Storage and Data Settings
+
+- Storage usage.
+- Clear cache.
+- Manage downloaded files.
+- Media management.
+- Network usage.
+- Mobile data controls.
+- Wi-Fi-only downloads.
+- Data saver.
+
+H. Language and Accessibility
+
+- Language selection.
+- Text scaling.
+- Screen reader compatibility.
+- Accessibility controls.
+- Reduced animations.
+
+Every setting must save its value and actually affect the relevant application functionality.
+
+15. TOGETHER WATCH – SYNCHRONIZED VIDEO WATCHING
+
+Create a dedicated Together Watch feature.
+
+Users should be able to:
+
+- Create watch rooms.
+- Invite contacts.
+- Join rooms.
+- Play videos together.
+- Pause together.
+- Synchronize playback.
+- Synchronize seeking.
+- View participants.
+- Chat while watching.
+- Give host permissions.
+- Transfer host control.
+- Leave rooms.
+
+Support legitimate video sources and appropriate playback permissions.
+
+16. DUAL SCREEN MODE – SIMULTANEOUS SCREEN SHARING
+
+Create the signature Dual Screen Mode feature.
+
+Two users should be able to share their phone screens in the same session.
+
+Features:
+
+- User A screen sharing.
+- User B screen sharing.
+- Simultaneous screen viewing.
+- Real-time screen updates.
+- Voice communication.
+- Start sharing.
+- Stop sharing.
+- Pause sharing where supported.
+- Session controls.
+- User permissions.
+- Secure session management.
+
+Use Android MediaProjection APIs.
+
+Obtain explicit Android user consent before screen capture.
+
+Provide clear indicators when screen sharing is active.
+
+17. LIVE COLLABORATIVE WHITEBOARD
+
+Implement a real-time collaborative whiteboard.
+
+Features:
+
+- Multiple participants.
+- Simultaneous drawing.
+- Different brush sizes.
+- Different colors.
+- Eraser.
+- Shapes.
+- Text tools.
+- Undo.
+- Redo.
+- Clear board.
+- Save board.
+- Export board.
+- Share board.
+- Real-time synchronization.
+
+18. SHARED GEMINI AI
+
+Integrate Gemini using a secure backend.
+
+Provide:
+
+- Shared AI conversations.
+- AI-assisted brainstorming.
+- Message translation.
+- Conversation summaries.
+- Writing assistance.
+- Explanations.
+- Question answering.
+- Idea generation.
+- Selected-message analysis.
+
+AI should be accessible directly inside the chat using the Send to AI button.
+
+The separate AI section should not be the only way to access AI.
+
+Never expose Gemini API keys inside the APK.
+
+19. NOTIFICATION SYSTEM
+
+Implement Firebase Cloud Messaging or a suitable secure notification architecture.
+
+Support:
+
+- New messages.
+- Incoming voice calls.
+- Incoming video calls.
+- Missed calls.
+- Group invitations.
+- Friend requests.
+- Watch room invitations.
+- Whiteboard invitations.
+- Security alerts.
+- New device login.
+- Account activity.
+- AI response completion.
+
+Respect notification privacy settings.
+
+Do not expose sensitive message content in notifications when previews are disabled.
+
+20. CUSTOMER SUPPORT CENTER
+
+Create a dedicated professional Customer Support section.
+
+Include:
+
+- Contact Support.
+- In-app support chat.
+- Submit a support ticket.
+- Report technical problems.
+- Report users.
+- Frequently Asked Questions.
+- Help Center.
+- Account recovery assistance.
+- Login assistance.
+- Security assistance.
+- Privacy Policy.
+- Terms and Conditions.
+- Ticket history.
+- Ticket status.
+
+Generate a unique ticket reference number for every submitted request.
+
+Provide real support backend integration.
+
+Do not create a fake support interface.
+
+21. GROUPS AND COMMUNITY FEATURES
+
+Implement:
+
+- Create groups.
+- Edit group information.
+- Group profile pictures.
+- Add and remove members.
+- Admin roles.
+- Member permissions.
+- Group invitations.
+- Group descriptions.
+- Group announcements.
+- Group media.
+- Group search.
+- Group privacy.
+- Group voice and video calls where supported.
+
+Implement appropriate group encryption and secure membership changes.
+
+22. DATABASE AND BACKEND SECURITY
+
+Use a reliable production-ready backend.
+
+Recommended architecture:
+
+- Firebase Authentication.
+- Cloud Firestore or suitable real-time messaging infrastructure.
+- Firebase Cloud Messaging.
+- Secure object storage.
+- Backend API.
+- Signal Protocol.
+- WebRTC.
+- Gemini API through backend services.
+
+Implement:
+
+- Proper authentication.
+- User authorization.
+- Database security rules.
+- Secure session management.
+- Encrypted attachment storage.
+- Rate limiting.
+- Abuse prevention.
+- Error logging.
+- Crash reporting.
+- Account recovery.
+- Secure user data handling.
+
+Never expose service account credentials, signing keys, or private encryption keys.
+
+23. GITHUB REPOSITORY AND AUTOMATED APK BUILD SYSTEM
+
+This is extremely important.
+
+The entire Android project must be properly configured for GitHub.
+
+Create a complete GitHub Actions workflow.
+
+Firebase Configuration
+
+Support proper Firebase integration through:
+
+- google-services.json.
+- GOOGLE_SERVICES_JSON GitHub Secret.
+- Correct package name.
+- Correct Firebase project.
+- Correct OAuth Client ID.
+- Correct SHA-1.
+- Correct SHA-256.
+
+Signing Configuration
+
+Support:
+
+- Debug signing.
+- Release signing.
+- DEBUG_KEYSTORE_BASE64.
+- Release keystore secrets.
+- Secure signing passwords.
+- Correct signing fingerprints.
+
+Never commit private signing keys or passwords into the repository.
+
+GitHub Actions Workflow
+
+The workflow must:
+
+1. Check out the latest source code.
+2. Set up the correct JDK.
+3. Set up Android SDK.
+4. Configure Gradle.
+5. Retrieve required GitHub Secrets.
+6. Generate Firebase configuration files.
+7. Validate Firebase configuration.
+8. Configure signing.
+9. Build the APK.
+10. Run unit tests.
+11. Run relevant integration tests.
+12. Verify the APK artifact.
+13. Upload the APK to GitHub Actions artifacts.
+14. Provide a clear build report.
+
+APK Validation
+
+Before delivery:
+
+- Verify that Firebase configuration is included.
+- Verify the application package name.
+- Verify signing certificates.
+- Verify OAuth fingerprint compatibility.
+- Verify that no placeholder configuration is present.
+- Verify that the APK installs successfully.
+
+Do not generate an APK that silently lacks real Firebase configuration.
+
+If any secret is missing, clearly report which GitHub Secret must be added.
+
+The APK downloaded from GitHub must not display Firebase configuration warnings.
+
+24. TESTING AND QUALITY ASSURANCE
+
+Testing is mandatory.
+
+Use at least two separate user accounts and two Android devices for important communication tests.
+
+Test the following:
+
+Authentication
+
+- Google login.
+- Google account selection.
+- Phone OTP.
+- Two-step verification.
+- Google Authenticator.
+- Profile creation.
+- Logout.
+- Login persistence.
+
+Messaging
+
+- Send normal messages.
+- Receive normal messages.
+- Verify delivery indicators.
+- Verify read receipts.
+- Verify end-to-end encryption.
+- Verify key management.
+- Verify encrypted attachments.
+- Verify message editing and deletion.
+
+Two Send Buttons
+
+- Test Send to Person.
+- Confirm the human recipient receives the message.
+- Test Send to AI.
+- Confirm the human recipient does not receive the AI prompt.
+- Confirm the AI response appears inside the same conversation.
+- Test follow-up AI messages.
+- Test AI context management.
+- Test AI privacy handling.
+
+Voice and Video
+
+- Record voice messages.
+- Send voice messages.
+- Receive voice messages.
+- Play audio.
+- Test voice calls.
+- Test video calls.
+- Test microphone controls.
+- Test camera controls.
+- Test call encryption.
+
+Additional Features
+
+- Privacy controls.
+- Chat customization.
+- Settings.
+- Notifications.
+- Together Watch.
+- Dual Screen.
+- Whiteboard.
+- Customer Support.
+- Group chats.
+- Contacts.
+- Firebase connectivity.
+
+Build Testing
+
+- GitHub Actions.
+- APK generation.
+- APK installation.
+- Firebase configuration.
+- Google authentication.
+- Real-device testing.
+
+Fix crashes, broken navigation, missing buttons, configuration problems, and non-functional features.
+
+Do not mark a feature as completed until it has actually been implemented and tested.
+
+25. PERFORMANCE AND DEVICE COMPATIBILITY
+
+Optimize the application for Android devices.
+
+Requirements:
+
+- Smooth scrolling.
+- Fast application startup.
+- Efficient background processing.
+- Reliable network reconnection.
+- Proper offline handling.
+- Battery optimization.
+- Memory management.
+- Image compression.
+- Efficient media loading.
+- Stable call connections.
+- Graceful handling of weak internet connections.
+
+Support appropriate Android versions and device sizes.
+
+Test on real devices.
+
+26. FINAL DELIVERY REQUIREMENTS
+
+Deliver the following:
+
+1. Complete Android Studio source code.
+2. Complete project architecture.
+3. Fully configured Firebase integration.
+4. Working Google authentication.
+5. Two-step verification.
+6. Complete user profile system.
+7. End-to-end encrypted messaging.
+8. Two independent Send buttons in every conversation.
+9. Gemini AI integration inside the same chat.
+10. Voice messaging.
+11. Voice calling.
+12. Video calling.
+13. Advanced privacy controls.
+14. Complete application settings.
+15. Together Watch.
+16. Dual Screen Mode.
+17. Live Whiteboard.
+18. Customer Support.
+19. Complete GitHub repository.
+20. GitHub Actions build workflow.
+21. GitHub Secrets configuration documentation.
+22. Debug APK.
+23. Signed release APK.
+24. Installation instructions.
+25. Testing report.
+26. Documentation of any remaining external credentials or services.
+
+27. DEVELOPMENT PRIORITY AND IMPLEMENTATION ORDER
+
+Build the application in organized development phases.
+
+Phase 1 – Foundation
+
+- Project architecture.
+- Branding.
+- Splash screen.
+- Onboarding.
+- Firebase setup.
+- Google login.
+- Two-step verification.
+- Profile creation.
+- Home screen.
+- Accounts section.
+
+Phase 2 – Core Communication
+
+- Contacts.
+- Private chats.
+- Group chats.
+- End-to-end encryption.
+- Text messaging.
+- Voice messages.
+- Image and document sharing.
+- Message status.
+
+Phase 3 – Unique AI Messaging
+
+- Dual Send Buttons.
+- Send to Person.
+- Send to AI.
+- Gemini backend.
+- AI response bubbles.
+- AI context management.
+- AI privacy controls.
+
+Phase 4 – Calling
+
+- Voice calls.
+- Video calls.
+- WebRTC.
+- Secure media transport.
+- Call history.
+- Call notifications.
+
+Phase 5 – Advanced Privacy
+
+- Blue tick controls.
+- Last seen.
+- Online status.
+- Typing indicators.
+- Chat locks.
+- WhatsApp Plus-inspired customization.
+- Privacy controls.
+
+Phase 6 – Collaboration
+
+- Together Watch.
+- Dual Screen Mode.
+- Live Whiteboard.
+- Shared AI.
+
+Phase 7 – Application Management
+
+- Complete Settings.
+- Customer Support.
+- Notifications.
+- Account management.
+- Storage and backup.
+
+Phase 8 – Deployment
+
+- GitHub repository.
+- GitHub Actions.
+- Firebase secrets.
+- Signing configuration.
+- Automated tests.
+- APK generation.
+- Real-device verification.
+- Final release.
+
+Prioritize working functionality and secure architecture.
+
+Do not attempt to implement everything as fake screens just to claim that the application is complete.
+
+28. FINAL NON-NEGOTIABLE INSTRUCTIONS
+
+The following features are the highest priority:
+
+1. Real Google Sign-In that works after downloading the APK from GitHub.
+2. Google Authenticator-based two-step verification.
+3. Complete profile creation.
+4. Genuine end-to-end encrypted private messaging.
+5. Two separate buttons inside every chat: Send to Person and Send to AI.
+6. AI responses displayed inside the same conversation.
+7. Encrypted voice messages.
+8. Secure voice calling.
+9. Secure video calling.
+10. Complete WhatsApp Plus-inspired privacy and customization.
+11. Complete professional Application Settings.
+12. Working customer support.
+13. Together Watch.
+14. Dual Screen Mode.
+15. Live Whiteboard.
+16. Correct Firebase configuration.
+17. Proper GitHub Actions automation.
+18. A fully installable and tested APK.
+
+Never hide configuration errors instead of fixing them.
+
+Never use placeholder authentication.
+
+Never claim encryption without implementing it.
+
+Never claim a feature is functional without testing it.
+
+Never claim that a GitHub push or APK build succeeded unless it actually succeeded.
+
+The final objective is to deliver a real, secure, premium-quality Android communication platform that users can install and use in everyday life.
+
+Build TOGETHER as a complete global communication ecosystem, not merely another basic chat application.

@@ -1,0 +1,6 @@
+{
+  "name": "TOGETHER",
+  "description": "TOGETHER – Global Presence Platform for end-to-end encrypted messaging, voice and video collaboration, and shared Gemini AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
