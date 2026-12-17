@@ -103,4 +103,15 @@ class TogetherCoreTests {
         }
         assertTrue(wrong.isFailure)
     }
+
+    @Test
+    fun `global country codes include pakistan plus92 and full world coverage`() {
+        val list = com.example.ui.screens.GLOBAL_COUNTRIES
+        assertTrue("Expected >200 countries/territories", list.size >= 200)
+        val pakistan = list.firstOrNull { it.iso == "PK" }
+        assertNotNull(pakistan)
+        assertEquals("Pakistan", pakistan!!.name)
+        assertEquals("+92", pakistan.dialCode)
+        assertTrue(list.all { it.dialCode.startsWith("+") && it.iso.length == 2 && it.name.isNotBlank() })
+    }
 }

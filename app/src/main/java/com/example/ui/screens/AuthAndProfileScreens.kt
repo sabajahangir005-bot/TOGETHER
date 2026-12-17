@@ -441,7 +441,7 @@ fun AuthScreen(
                             onClick = { showCountryDialog = true },
                             modifier = Modifier.heightIn(min = 56.dp)
                         ) {
-                            Text("${selectedCountry.iso} ${selectedCountry.dialCode}")
+                            Text("${isoToFlagEmoji(selectedCountry.iso)} ${selectedCountry.iso} ${selectedCountry.dialCode}")
                         }
                         OutlinedTextField(
                             value = localPhone,
@@ -656,9 +656,16 @@ fun ProfileSetupScreen(
         mutableStateOf(existingProfile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName)
     }
     var username by remember(existingProfile) { mutableStateOf(existingProfile?.username ?: "") }
-    var selectedCountry by remember(existingProfile) {
-        val matched = GLOBAL_COUNTRIES.firstOrNull { it.name == existingProfile?.country } ?: GLOBAL_COUNTRIES.first()
-        mutableStateOf(matched)
+    var selectedCountry by remember(existingProfile, existingPrivate) {
+        val byName = GLOBAL_COUNTRIES.firstOrNull {
+            !existingProfile?.country.isNullOrBlank() && it.name.equals(existingProfile?.country, ignoreCase = true)
+        }
+        val byDial = existingPrivate?.phoneE164?.takeIf { it.startsWith("+") }?.let { phone ->
+            GLOBAL_COUNTRIES
+                .sortedByDescending { it.dialCode.length }
+                .firstOrNull { phone.startsWith(it.dialCode) }
+        }
+        mutableStateOf(byName ?: byDial ?: GLOBAL_COUNTRIES.first())
     }
     var phoneDigits by remember(existingPrivate) {
         mutableStateOf(
@@ -830,14 +837,17 @@ fun ProfileSetupScreen(
             ) {
                 OutlinedButton(
                     onClick = { showCountryDialog = true },
-                    modifier = Modifier.heightIn(min = 56.dp)
+                    modifier = Modifier
+                        .heightIn(min = 56.dp)
+                        .testTag("profile_country_picker_button")
                 ) {
-                    Text("${selectedCountry.name} (${selectedCountry.dialCode})")
+                    Text("${isoToFlagEmoji(selectedCountry.iso)} ${selectedCountry.iso} (${selectedCountry.dialCode})")
                 }
                 OutlinedTextField(
                     value = phoneDigits,
                     onValueChange = { phoneDigits = it.filter(Char::isDigit) },
-                    label = { Text("International Phone") },
+                    label = { Text("Phone (${selectedCountry.name})") },
+                    placeholder = { Text("e.g. 3001234567") },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
