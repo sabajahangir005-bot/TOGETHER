@@ -78,26 +78,36 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            TRIMMED=$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')
-            case "$TRIMMED" in
-              \{*)
-                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-                ;;
-              *)
-                printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-                ;;
-            esac
-          else
-            echo "No GOOGLE_SERVICES_JSON secret set; using repository app/google-services.json if present."
-          fi
+          python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = (os.environ.get("GOOGLE_SERVICES_JSON") or "").strip()
+          if not raw:
+              print("No GOOGLE_SERVICES_JSON secret set; using repository app/google-services.json if present.")
+              sys.exit(0)
+
+          if raw.startswith("{"):
+              text = raw
+              mode = "raw JSON"
+          else:
+              text = base64.b64decode(raw).decode("utf-8")
+              mode = "base64"
+
+          data = json.loads(text)
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          print(f"Successfully restored app/google-services.json from GOOGLE_SERVICES_JSON secret ({mode}).")
+          PY
 
       - name: 7. Validate Firebase Config (when google-services.json is present)
+        id: firebase
         run: |
           if [ -f app/google-services.json ]; then
             python3 -c 'import json; d=json.load(open("app/google-services.json", encoding="utf-8")); print("Firebase configured packages:", [c.get("client_info",{}).get("android_client_info",{}).get("package_name") for c in d.get("client",[])])'
+            echo "bundled=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No app/google-services.json found; skipping Firebase config validation."
+            echo "::warning::app/google-services.json not found; APK will show Firebase Configuration Missing until GOOGLE_SERVICES_JSON secret is set."
+            echo "bundled=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 8. Restore Debug Keystore (Secret -> Repo Base64 -> Generated Fallback)
@@ -131,17 +141,17 @@ jobs:
           fi
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+            ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
           else
-            gradle :app:testDebugUnitTest --no-daemon --stacktrace
+            gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
           fi
 
       - name: 11. Compile & Package Genuine Debug APK
         run: |
           if [ -f gradlew ]; then
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
           else
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
           fi
 
       - name: 12. Compile Optional Signed Release APK
@@ -152,9 +162,9 @@ jobs:
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
             if [ -f gradlew ]; then
-              ./gradlew :app:assembleRelease --no-daemon --stacktrace
+              ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
             else
-              gradle :app:assembleRelease --no-daemon --stacktrace
+              gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
             fi
           else
             echo "Release signing secrets not configured; skipping release APK."
@@ -198,6 +208,7 @@ jobs:
           APP_ID: ${{ steps.meta.outputs.app_id }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           HAS_RELEASE: ${{ steps.apk.outputs.has_release }}
+          FIREBASE_BUNDLED: ${{ steps.firebase.outputs.bundled }}
         run: |
           TAG="latest"
           TITLE="${APP_NAME} (${VERSION_NAME}) — Latest Android APK"
@@ -209,6 +220,7 @@ jobs:
 
           ### Permanent Direct Download URL
           - **Debug APK**: ${PERMANENT_DEBUG_URL}
+          - **Firebase Config (`google-services.json`) Bundled**: ${FIREBASE_BUNDLED}
           - **SHA-256**: \`${SHA256}\`
           - **Commit**: \`${GITHUB_SHA}\`
           EOF
@@ -231,4 +243,5 @@ jobs:
           echo "### Android APK Build & Release Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "- **App Name**: ${{ steps.meta.outputs.app_name }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Application ID**: \`${{ steps.meta.outputs.app_id }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Firebase Config Bundled**: ${{ steps.firebase.outputs.bundled }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Permanent Direct Debug APK URL**: ${DEBUG_URL}" >> "$GITHUB_STEP_SUMMARY"
