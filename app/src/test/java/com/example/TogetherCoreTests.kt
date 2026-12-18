@@ -117,4 +117,16 @@ class TogetherCoreTests {
         assertEquals("+92", pakistan.dialCode)
         assertTrue(list.all { it.dialCode.startsWith("+") && it.iso.length == 2 && it.name.isNotBlank() })
     }
+
+    @Test
+    fun `auth repository resolves web client id when google services configured and rejects blank token`() = kotlinx.coroutines.test.runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val resId = ctx.resources.getIdentifier("default_web_client_id", "string", ctx.packageName)
+        if (resId != 0) {
+            val clientId = ctx.getString(resId)
+            assertTrue(clientId.endsWith(".apps.googleusercontent.com"))
+        }
+        val blankRes = com.example.data.remote.AuthRepository.signInWithGoogleIdToken("   ")
+        assertTrue(blankRes.isFailure)
+    }
 }

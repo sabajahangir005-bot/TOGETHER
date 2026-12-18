@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -16,6 +17,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
@@ -24,6 +26,7 @@ import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -83,16 +86,44 @@ object AuthRepository {
                 val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    onAuthSuccess()
+                    val result = signInWithGoogleIdToken(token)
+                    withContext(Dispatchers.Main) {
+                        if (result.isSuccess) onAuthSuccess() else onUnauthenticated()
+                    }
                 } else {
-                    onUnauthenticated()
+                    withContext(Dispatchers.Main) { onUnauthenticated() }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                onUnauthenticated()
+                withContext(Dispatchers.Main) { onUnauthenticated() }
             }
+        }
+    }
+
+    suspend fun signInWithGoogleIdToken(
+        idToken: String,
+        firebaseAuthProvider: () -> FirebaseAuth = { Firebase.auth }
+    ): Result<FirebaseUser> {
+        if (idToken.isBlank()) {
+            return Result.failure(IllegalArgumentException("Google Sign-In returned an empty ID token."))
+        }
+        return try {
+            val firebaseAuth = firebaseAuthProvider()
+            val authResult = firebaseAuth.signInWithCredential(
+                GoogleAuthProvider.getCredential(idToken, null)
+            ).await()
+            val user = authResult.user ?: firebaseAuth.currentUser
+            if (user != null) {
+                Result.success(user)
+            } else {
+                Result.failure(IllegalStateException("Firebase sign-in completed without an active user session."))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Firebase signInWithCredential failed", e)
+            Result.failure(e)
         }
     }
 
@@ -121,19 +152,55 @@ object AuthRepository {
                 val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    onAuthSuccess()
+                    val signInResult = signInWithGoogleIdToken(token)
+                    withContext(Dispatchers.Main) {
+                        signInResult.onSuccess {
+                            onAuthSuccess()
+                        }.onFailure { err ->
+                            val msg = when (err) {
+                                is FirebaseAuthException ->
+                                    "Firebase Auth [${err.errorCode}]: ${err.localizedMessage ?: "Sign-in rejected"}"
+                                else ->
+                                    err.localizedMessage ?: "Firebase authentication failed"
+                            }
+                            onAuthError(msg)
+                        }
+                    }
                 } else {
-                    onAuthError("Unexpected credential type returned by Google Sign-In.")
+                    withContext(Dispatchers.Main) {
+                        onAuthError("Unexpected credential type (${cred.type}) returned by Google Sign-In.")
+                    }
                 }
             } catch (e: GetCredentialCancellationException) {
                 Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-                onAuthCancelled()
+                val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                withContext(Dispatchers.Main) {
+                    if (detail != null &&
+                        !detail.contains("activity is cancelled by the user", ignoreCase = true) &&
+                        !detail.contains("user canceled", ignoreCase = true) &&
+                        !detail.contains("user cancelled", ignoreCase = true)
+                    ) {
+                        onAuthError("Google Sign-In did not complete: $detail")
+                    } else {
+                        onAuthCancelled()
+                    }
+                }
+            } catch (e: GetCredentialException) {
+                Log.e(TAG, "CredentialManager error [${e.type}]: ${e.errorMessage}", e)
+                val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                    ?: e.localizedMessage
+                    ?: e.type
+                withContext(Dispatchers.Main) {
+                    onAuthError("Google Sign-In error (${e.javaClass.simpleName}): $detail")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
-                onAuthError(e.localizedMessage ?: "Google Sign-In failed")
+                withContext(Dispatchers.Main) {
+                    onAuthError(e.localizedMessage ?: "Google Sign-In failed")
+                }
             }
         }
     }

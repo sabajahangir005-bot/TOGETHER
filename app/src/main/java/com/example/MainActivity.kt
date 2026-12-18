@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,7 +19,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.TogetherSettings
 import com.example.data.remote.AuthRepository
-import com.example.data.remote.authStateFlow
 import com.example.security.configureAppCheck
 import com.example.ui.navigation.SignedInTogetherShell
 import com.example.ui.screens.AuthScreen
@@ -41,8 +41,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -60,9 +61,22 @@ class MainActivity : FragmentActivity() {
             val settings by settingsStore.settingsFlow.collectAsState(initial = TogetherSettings())
             val onboardingDone by settingsStore.onboardingCompleted.collectAsState(initial = false)
             val firebaseReady = remember { FirebaseApp.getApps(context).isNotEmpty() }
-            val firebaseUser by remember(firebaseReady) {
-                if (firebaseReady) Firebase.auth.authStateFlow() else flowOf(null)
-            }.collectAsState(initial = if (firebaseReady) Firebase.auth.currentUser else null)
+            var firebaseUser by remember(firebaseReady) {
+                mutableStateOf<FirebaseUser?>(if (firebaseReady) Firebase.auth.currentUser else null)
+            }
+            DisposableEffect(firebaseReady) {
+                if (!firebaseReady) {
+                    onDispose { }
+                } else {
+                    val auth = Firebase.auth
+                    firebaseUser = auth.currentUser
+                    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                        firebaseUser = firebaseAuth.currentUser
+                    }
+                    auth.addAuthStateListener(listener)
+                    onDispose { auth.removeAuthStateListener(listener) }
+                }
+            }
             val credentialManager = remember { CredentialManager.create(context) }
 
             var splashFinished by remember { mutableStateOf(false) }
@@ -114,7 +128,13 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                     firebaseUser == null -> {
-                        AuthScreen(onAuthenticated = {})
+                        AuthScreen(
+                            onAuthenticated = {
+                                if (firebaseReady) {
+                                    firebaseUser = Firebase.auth.currentUser
+                                }
+                            }
+                        )
                     }
                     else -> {
                         val user = firebaseUser!!

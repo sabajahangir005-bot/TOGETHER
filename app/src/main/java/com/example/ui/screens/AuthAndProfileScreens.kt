@@ -83,9 +83,11 @@ import com.example.R
 import com.example.data.model.PrivateAccount
 import com.example.data.model.UserProfile
 import com.example.data.remote.AuthRepository
+import com.example.data.remote.findActivity
 import com.example.ui.theme.TealAccent
 import com.example.ui.theme.VioletPrimary
 import com.google.firebase.auth.PhoneAuthProvider
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -299,13 +301,15 @@ fun AuthScreen(
     onAuthenticated: () -> Unit
 ) {
     val context = LocalContext.current
+    val activityContext = remember(context) { context.findActivity() ?: context }
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(activityContext) { CredentialManager.create(activityContext) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
     // Phone Auth OTP states
     var selectedCountry by remember { mutableStateOf(GLOBAL_COUNTRIES.first()) }
@@ -316,13 +320,15 @@ fun AuthScreen(
 
     // Attempt Credential Manager silent auto-sign-in once
     LaunchedEffect(Unit) {
-        AuthRepository.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthenticated,
-            onUnauthenticated = {},
-            scope = scope
-        )
+        autoSignInJob = scope.launch {
+            AuthRepository.attemptAutoSignIn(
+                context = activityContext,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthenticated,
+                onUnauthenticated = {},
+                scope = this
+            )
+        }
     }
 
     if (showCountryDialog) {
@@ -383,6 +389,36 @@ fun AuthScreen(
             }
             Spacer(Modifier.height(20.dp))
 
+            if (errorMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("auth_error_banner")
+                ) {
+                    Text(
+                        text = errorMessage!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            if (infoMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("auth_info_banner")
+                ) {
+                    Text(
+                        text = infoMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
             if (selectedTab == 0) {
                 GlassCard {
                     Text(
@@ -402,10 +438,12 @@ fun AuthScreen(
                         enabled = !isLoading,
                         testTagName = "google_sign_in_button",
                         onClick = {
+                            autoSignInJob?.cancel()
                             isLoading = true
                             errorMessage = null
+                            infoMessage = null
                             AuthRepository.onGoogleSignInClicked(
-                                context = context,
+                                context = activityContext,
                                 credentialManager = credentialManager,
                                 onAuthSuccess = {
                                     isLoading = false
@@ -510,36 +548,6 @@ fun AuthScreen(
                             }
                         )
                     }
-                }
-            }
-
-            if (errorMessage != null) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = errorMessage!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-            if (infoMessage != null) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = infoMessage!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
                 }
             }
 
