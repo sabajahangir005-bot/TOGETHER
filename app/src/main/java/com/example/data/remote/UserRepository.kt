@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import com.example.R
 import com.example.crypto.CryptoEngine
+import com.example.data.local.LocalVaultStore
 import com.example.data.model.ContactEntry
 import com.example.data.model.NotificationItem
 import com.example.data.model.PrivateAccount
@@ -11,6 +12,7 @@ import com.example.data.model.TogetherSettings
 import com.example.data.model.UserDevice
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -27,23 +29,39 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class UserRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+            } else null
+        }.getOrNull(),
+        auth = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull(),
+        appContext = context.applicationContext
     )
 
+    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+        AuthRepository.currentUserId(appContext)
+            ?: auth?.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with your mobile number to continue.")
 
     fun observeMyProfile(userId: String): Flow<UserProfile?> = flow {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeProfile(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         val path = "users/$userId"
         emitAll(
-            db.collection("users").document(userId)
+            firestore.collection("users").document(userId)
                 .snapshots()
                 .map { snap ->
                     if (!snap.exists()) null
@@ -55,18 +73,24 @@ class UserRepository(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
+                    if (toLog != null && auth?.currentUser?.uid == userId) {
                         handleFirestoreError(toLog, OperationType.GET, path)
                     }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeProfile(ctx, userId)) else throw error
                 }
         )
     }
 
     fun observePrivateAccount(userId: String): Flow<PrivateAccount?> = flow {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observePrivateAccount(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         val path = "users/$userId/private/account"
         emitAll(
-            db.collection("users").document(userId)
+            firestore.collection("users").document(userId)
                 .collection("private").document("account")
                 .snapshots()
                 .map { snap ->
@@ -79,119 +103,118 @@ class UserRepository(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
+                    if (toLog != null && auth?.currentUser?.uid == userId) {
                         handleFirestoreError(toLog, OperationType.GET, path)
                     }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observePrivateAccount(ctx, userId)) else throw error
                 }
         )
     }
 
     fun observeDevices(userId: String): Flow<List<UserDevice>> = flow {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeDevices(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         val path = "users/$userId/devices"
         emitAll(
-            db.collection("users").document(userId).collection("devices")
+            firestore.collection("users").document(userId).collection("devices")
                 .snapshots()
                 .map { snap -> snap.toObjects(UserDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeDevices(ctx, userId)) else throw error
                 }
         )
     }
 
     fun observeContacts(userId: String): Flow<List<ContactEntry>> = flow {
-        val path = "users/$userId/contacts"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeContacts(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("users").document(userId).collection("contacts")
+            firestore.collection("users").document(userId).collection("contacts")
                 .snapshots()
                 .map { snap -> snap.toObjects(ContactEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                .catch {
+                    if (ctx != null) emitAll(LocalVaultStore.observeContacts(ctx, userId))
                 }
         )
     }
 
     fun observeNotifications(userId: String): Flow<List<NotificationItem>> = flow {
-        val path = "users/$userId/notifications"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeNotifications(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("users").document(userId).collection("notifications")
+            firestore.collection("users").document(userId).collection("notifications")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(NotificationItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
-                .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                .catch {
+                    if (ctx != null) emitAll(LocalVaultStore.observeNotifications(ctx, userId))
                 }
         )
     }
 
     fun observeDiscoverableUsers(): Flow<List<UserProfile>> = flow {
-        val path = "users"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeDiscoverableUsers(ctx))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("users")
+            firestore.collection("users")
                 .whereEqualTo("discoverable", true)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
-                .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser != null) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                .catch {
+                    if (ctx != null) emitAll(LocalVaultStore.observeDiscoverableUsers(ctx))
                 }
         )
     }
 
     suspend fun getUserProfile(uid: String): UserProfile? {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            return LocalVaultStore.getProfile(ctx, uid)
+        }
+        val firestore = db ?: return ctx?.let { LocalVaultStore.getProfile(it, uid) }
         return try {
-            db.collection("users").document(uid).get().await()
+            firestore.collection("users").document(uid).get().await()
                 .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, "users/$uid")
-            null
+            ctx?.let { LocalVaultStore.getProfile(it, uid) }
         }
     }
 
     suspend fun isUsernameAvailable(rawUsername: String, myUid: String): Boolean {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            return LocalVaultStore.isUsernameAvailable(ctx, rawUsername, myUid)
+        }
         val clean = rawUsername.trim().lowercase().removePrefix("@")
         if (clean.length < 3 || clean.length > 32 || !clean.matches(Regex("^[a-z0-9_\\.]+$"))) {
             return false
         }
+        val firestore = db ?: return true
         return try {
-            val snap = db.collection("usernames").document(clean).get().await()
+            val snap = firestore.collection("usernames").document(clean).get().await()
             !snap.exists() || snap.getString("userId") == myUid
         } catch (e: CancellationException) {
             throw e
@@ -201,18 +224,23 @@ class UserRepository(
     }
 
     suspend fun findUserByUsernameOrPhone(query: String): UserProfile? {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            return LocalVaultStore.findUserByUsernameOrPhone(ctx, query)
+        }
+        val firestore = db ?: return null
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return null
         return try {
             if (trimmed.startsWith("+") || trimmed.count { it.isDigit() } >= 7) {
                 val normalizedPhone = "+" + trimmed.filter { it.isDigit() }
                 val phoneHash = CryptoEngine.sha256Hex(normalizedPhone)
-                val snap = db.collection("phone_directory").document(phoneHash).get().await()
+                val snap = firestore.collection("phone_directory").document(phoneHash).get().await()
                 val uid = snap.getString("userId") ?: return null
                 getUserProfile(uid)
             } else {
                 val uname = trimmed.lowercase().removePrefix("@")
-                val snap = db.collection("usernames").document(uname).get().await()
+                val snap = firestore.collection("usernames").document(uname).get().await()
                 val uid = snap.getString("userId") ?: return null
                 getUserProfile(uid)
             }
@@ -247,7 +275,23 @@ class UserRepository(
         if (displayName.trim().isEmpty()) {
             return Result.failure(IllegalArgumentException("Display name is required."))
         }
+        val normalizedPhone = if (phoneE164.isNotBlank()) "+" + phoneE164.filter { it.isDigit() } else ""
 
+        if (!isFirestoreActive()) {
+            return LocalVaultStore.saveCompleteProfile(
+                context = context,
+                uid = uid,
+                displayName = displayName,
+                cleanUser = cleanUser,
+                normalizedPhone = normalizedPhone,
+                bio = bio,
+                country = country,
+                statusText = statusText,
+                avatarBase64OrUrl = avatarBase64OrUrl
+            )
+        }
+
+        val firestore = db!!
         return try {
             val available = isUsernameAvailable(cleanUser, uid)
             if (!available) {
@@ -255,10 +299,9 @@ class UserRepository(
             }
 
             val keys = CryptoEngine.ensureLocalIdentityKeys(context, uid)
-            val normalizedPhone = if (phoneE164.isNotBlank()) "+" + phoneE164.filter { it.isDigit() } else ""
             val phoneHash = if (normalizedPhone.length >= 7) CryptoEngine.sha256Hex(normalizedPhone) else ""
 
-            val userRef = db.collection("users").document(uid)
+            val userRef = firestore.collection("users").document(uid)
             val existingUserSnap = userRef.get().await()
 
             if (!existingUserSnap.exists()) {
@@ -309,11 +352,10 @@ class UserRepository(
                 ).await()
             }
 
-            // Update username index
             if (!oldUsername.isNullOrBlank() && oldUsername != cleanUser) {
-                runCatching { db.collection("usernames").document(oldUsername).delete().await() }
+                runCatching { firestore.collection("usernames").document(oldUsername).delete().await() }
             }
-            val unameRef = db.collection("usernames").document(cleanUser)
+            val unameRef = firestore.collection("usernames").document(cleanUser)
             val unameSnap = unameRef.get().await()
             if (!unameSnap.exists()) {
                 unameRef.set(
@@ -334,9 +376,8 @@ class UserRepository(
                 ).await()
             }
 
-            // Update hashed phone directory index (privacy-preserving)
             if (phoneHash.isNotBlank()) {
-                val phoneRef = db.collection("phone_directory").document(phoneHash)
+                val phoneRef = firestore.collection("phone_directory").document(phoneHash)
                 val phoneSnap = phoneRef.get().await()
                 if (!phoneSnap.exists()) {
                     phoneRef.set(
@@ -359,10 +400,9 @@ class UserRepository(
                 }
             }
 
-            // Ensure private account doc exists
-            val privateRef = db.collection("users").document(uid).collection("private").document("account")
+            val privateRef = firestore.collection("users").document(uid).collection("private").document("account")
             val privateSnap = privateRef.get().await()
-            val email = auth.currentUser?.email.orEmpty()
+            val email = auth?.currentUser?.email.orEmpty()
             if (!privateSnap.exists()) {
                 privateRef.set(
                     mapOf(
@@ -385,7 +425,6 @@ class UserRepository(
                 ).await()
             }
 
-            // Register current device session
             registerCurrentDevice(context, uid, keys.signedPreKeyPublicBase64)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -397,8 +436,13 @@ class UserRepository(
     }
 
     suspend fun registerCurrentDevice(context: Context, userId: String, publicPreKey: String) {
+        if (!isFirestoreActive()) {
+            LocalVaultStore.registerDevice(context, userId, publicPreKey)
+            return
+        }
+        val firestore = db ?: return
         val deviceId = ("dev_" + CryptoEngine.sha256Hex("${Build.MODEL}_${Build.MANUFACTURER}_$userId").take(24))
-        val deviceRef = db.collection("users").document(userId).collection("devices").document(deviceId)
+        val deviceRef = firestore.collection("users").document(userId).collection("devices").document(deviceId)
         try {
             val snap = deviceRef.get().await()
             val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".take(120)
@@ -436,13 +480,12 @@ class UserRepository(
     suspend fun revokeDevice(deviceId: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("devices").document(deviceId)
-            ref.update(
-                mapOf(
-                    "revoked" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            if (!isFirestoreActive()) {
+                appContext?.let { LocalVaultStore.revokeDevice(it, uid, deviceId) }
+                return Result.success(Unit)
+            }
+            val ref = db!!.collection("users").document(uid).collection("devices").document(deviceId)
+            ref.update(mapOf("revoked" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -455,12 +498,14 @@ class UserRepository(
     suspend fun revokeAllOtherDevices(currentDeviceName: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val snap = db.collection("users").document(uid).collection("devices").get().await()
+            if (!isFirestoreActive()) {
+                appContext?.let { LocalVaultStore.revokeAllOtherDevices(it, uid, currentDeviceName) }
+                return Result.success(Unit)
+            }
+            val snap = db!!.collection("users").document(uid).collection("devices").get().await()
             for (doc in snap.documents) {
                 if (doc.getString("deviceName") != currentDeviceName) {
-                    doc.reference.update(
-                        mapOf("revoked" to true, "updatedAt" to FieldValue.serverTimestamp())
-                    ).await()
+                    doc.reference.update(mapOf("revoked" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
                 }
             }
             Result.success(Unit)
@@ -477,7 +522,16 @@ class UserRepository(
             val uid = requireUserId()
             val wrappedSecret = CryptoEngine.wrapWithMasterKey(secretBase32.toByteArray(Charsets.UTF_8))
             val hashes = backupCodes.map { CryptoEngine.sha256Hex(it) }
-            val ref = db.collection("users").document(uid).collection("private").document("account")
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) {
+                        it.copy(twoFactorEnabled = true, totpSecretWrapped = wrappedSecret, backupCodeHashes = hashes)
+                    }
+                    LocalVaultStore.pushNotification(uid, "Two-Step Verification Enabled", "Authenticator TOTP 2FA is now active on your account.")
+                }
+                return Result.success(Unit)
+            }
+            val ref = db!!.collection("users").document(uid).collection("private").document("account")
             ref.update(
                 mapOf(
                     "twoFactorEnabled" to true,
@@ -486,7 +540,7 @@ class UserRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            pushSecurityNotification(uid, "Two-Step Verification Enabled", "Google Authenticator TOTP 2FA is now active on your account.")
+            pushSecurityNotification(uid, "Two-Step Verification Enabled", "Authenticator TOTP 2FA is now active on your account.")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -499,7 +553,16 @@ class UserRepository(
     suspend fun disableTwoFactor(): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("private").document("account")
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) {
+                        it.copy(twoFactorEnabled = false, totpSecretWrapped = "", backupCodeHashes = emptyList())
+                    }
+                    LocalVaultStore.pushNotification(uid, "Two-Step Verification Disabled", "2FA was disabled from your Security Settings.")
+                }
+                return Result.success(Unit)
+            }
+            val ref = db!!.collection("users").document(uid).collection("private").document("account")
             ref.update(
                 mapOf(
                     "twoFactorEnabled" to false,
@@ -522,13 +585,14 @@ class UserRepository(
         return try {
             val uid = requireUserId()
             val pinHash = if (pin.isBlank()) "" else CryptoEngine.sha256Hex("TOGETHER_PIN:$uid:$pin")
-            db.collection("users").document(uid).collection("private").document("account")
-                .update(
-                    mapOf(
-                        "securityPinHash" to pinHash,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) { it.copy(securityPinHash = pinHash) }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("users").document(uid).collection("private").document("account")
+                .update(mapOf("securityPinHash" to pinHash, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -541,7 +605,16 @@ class UserRepository(
     suspend fun toggleChatLock(conversationId: String, locked: Boolean): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("private").document("account")
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) { acc ->
+                        val next = if (locked) (acc.lockedChatIds + conversationId).distinct() else acc.lockedChatIds - conversationId
+                        acc.copy(lockedChatIds = next)
+                    }
+                }
+                return Result.success(Unit)
+            }
+            val ref = db!!.collection("users").document(uid).collection("private").document("account")
             val snap = ref.get().await()
             val current = (snap.get("lockedChatIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
             val next = if (locked) (current + conversationId).distinct() else current - conversationId
@@ -558,7 +631,16 @@ class UserRepository(
     suspend fun toggleChatHidden(conversationId: String, hidden: Boolean): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("private").document("account")
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) { acc ->
+                        val next = if (hidden) (acc.hiddenChatIds + conversationId).distinct() else acc.hiddenChatIds - conversationId
+                        acc.copy(hiddenChatIds = next)
+                    }
+                }
+                return Result.success(Unit)
+            }
+            val ref = db!!.collection("users").document(uid).collection("private").document("account")
             val snap = ref.get().await()
             val current = (snap.get("hiddenChatIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
             val next = if (hidden) (current + conversationId).distinct() else current - conversationId
@@ -575,7 +657,11 @@ class UserRepository(
     suspend fun syncPrivacySettingsToProfile(settings: TogetherSettings): Result<Unit> {
         return try {
             val uid = requireUserId()
-            db.collection("users").document(uid).update(
+            if (!isFirestoreActive()) {
+                appContext?.let { LocalVaultStore.updatePrivacySettings(it, uid, settings) }
+                return Result.success(Unit)
+            }
+            db!!.collection("users").document(uid).update(
                 mapOf(
                     "discoverable" to settings.discoverableBySearch,
                     "showOnline" to settings.showOnlineStatus,
@@ -600,8 +686,22 @@ class UserRepository(
     suspend fun sendFriendRequest(targetUser: UserProfile, myProfile: UserProfile): Result<Unit> {
         return try {
             val uid = requireUserId()
+            if (!isFirestoreActive()) {
+                LocalVaultStore.addOrUpdateContact(
+                    uid,
+                    ContactEntry(
+                        id = targetUser.userId,
+                        ownerUid = uid,
+                        contactUid = targetUser.userId,
+                        displayName = targetUser.displayName,
+                        username = targetUser.username,
+                        status = "accepted"
+                    )
+                )
+                return Result.success(Unit)
+            }
             val now = FieldValue.serverTimestamp()
-            db.collection("users").document(uid).collection("contacts").document(targetUser.userId)
+            db!!.collection("users").document(uid).collection("contacts").document(targetUser.userId)
                 .set(
                     mapOf(
                         "ownerUid" to uid,
@@ -648,9 +748,11 @@ class UserRepository(
     suspend fun acceptFriendRequest(contactUid: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            db.collection("users").document(uid).collection("contacts").document(contactUid)
-                .update(mapOf("status" to "accepted", "updatedAt" to FieldValue.serverTimestamp()))
-                .await()
+            if (!isFirestoreActive()) {
+                return Result.success(Unit)
+            }
+            db!!.collection("users").document(uid).collection("contacts").document(contactUid)
+                .update(mapOf("status" to "accepted", "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -663,7 +765,21 @@ class UserRepository(
     suspend fun addDirectContact(targetUser: UserProfile): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("contacts").document(targetUser.userId)
+            if (!isFirestoreActive()) {
+                LocalVaultStore.addOrUpdateContact(
+                    uid,
+                    ContactEntry(
+                        id = targetUser.userId,
+                        ownerUid = uid,
+                        contactUid = targetUser.userId,
+                        displayName = targetUser.displayName,
+                        username = targetUser.username,
+                        status = "accepted"
+                    )
+                )
+                return Result.success(Unit)
+            }
+            val ref = db!!.collection("users").document(uid).collection("contacts").document(targetUser.userId)
             val snap = ref.get().await()
             if (!snap.exists()) {
                 ref.set(
@@ -693,15 +809,18 @@ class UserRepository(
     suspend fun blockUser(targetUid: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val privateRef = db.collection("users").document(uid).collection("private").document("account")
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) {
+                        it.copy(blockedUserIds = (it.blockedUserIds + targetUid).distinct())
+                    }
+                }
+                return Result.success(Unit)
+            }
+            val privateRef = db!!.collection("users").document(uid).collection("private").document("account")
             val snap = privateRef.get().await()
             val blocked = (snap.get("blockedUserIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-            privateRef.update(
-                mapOf(
-                    "blockedUserIds" to (blocked + targetUid).distinct(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            privateRef.update(mapOf("blockedUserIds" to (blocked + targetUid).distinct(), "updatedAt" to FieldValue.serverTimestamp())).await()
             val contactRef = db.collection("users").document(uid).collection("contacts").document(targetUid)
             if (contactRef.get().await().exists()) {
                 contactRef.update(mapOf("status" to "blocked", "updatedAt" to FieldValue.serverTimestamp())).await()
@@ -718,15 +837,18 @@ class UserRepository(
     suspend fun unblockUser(targetUid: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            val privateRef = db.collection("users").document(uid).collection("private").document("account")
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updatePrivateAccount(ctx, uid) {
+                        it.copy(blockedUserIds = it.blockedUserIds - targetUid)
+                    }
+                }
+                return Result.success(Unit)
+            }
+            val privateRef = db!!.collection("users").document(uid).collection("private").document("account")
             val snap = privateRef.get().await()
             val blocked = (snap.get("blockedUserIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-            privateRef.update(
-                mapOf(
-                    "blockedUserIds" to (blocked - targetUid),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            privateRef.update(mapOf("blockedUserIds" to (blocked - targetUid), "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -739,7 +861,11 @@ class UserRepository(
     suspend fun removeContact(contactUid: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            db.collection("users").document(uid).collection("contacts").document(contactUid).delete().await()
+            if (!isFirestoreActive()) {
+                LocalVaultStore.removeContact(uid, contactUid)
+                return Result.success(Unit)
+            }
+            db!!.collection("users").document(uid).collection("contacts").document(contactUid).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -752,7 +878,11 @@ class UserRepository(
     suspend fun updateContactCustomizations(contactUid: String, muted: Boolean, sound: String, bubbleColor: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            db.collection("users").document(uid).collection("contacts").document(contactUid)
+            if (!isFirestoreActive()) {
+                LocalVaultStore.updateContactCustom(uid, contactUid, muted, sound, bubbleColor)
+                return Result.success(Unit)
+            }
+            db!!.collection("users").document(uid).collection("contacts").document(contactUid)
                 .update(
                     mapOf(
                         "muted" to muted,
@@ -777,8 +907,12 @@ class UserRepository(
         bodyPreview: String,
         referenceId: String = ""
     ) {
-        val senderUid = auth.currentUser?.uid ?: return
-        val ref = db.collection("users").document(recipientUid).collection("notifications").document()
+        if (!isFirestoreActive()) {
+            LocalVaultStore.pushNotification(recipientUid, title, bodyPreview, type)
+            return
+        }
+        val senderUid = auth?.currentUser?.uid ?: return
+        val ref = db!!.collection("users").document(recipientUid).collection("notifications").document()
         try {
             ref.set(
                 mapOf(
@@ -804,9 +938,13 @@ class UserRepository(
     }
 
     suspend fun markNotificationRead(notificationId: String) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = AuthRepository.currentUserId(appContext) ?: auth?.currentUser?.uid ?: return
+        if (!isFirestoreActive()) {
+            LocalVaultStore.markNotificationRead(uid, notificationId)
+            return
+        }
         try {
-            db.collection("users").document(uid).collection("notifications").document(notificationId)
+            db!!.collection("users").document(uid).collection("notifications").document(notificationId)
                 .update(mapOf("read" to true)).await()
         } catch (e: CancellationException) {
             throw e
@@ -818,16 +956,25 @@ class UserRepository(
     suspend fun deleteAccountData(): Result<Unit> {
         return try {
             val uid = requireUserId()
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.deleteAccount(ctx, uid)
+                    AuthRepository.signOut(ctx)
+                }
+                return Result.success(Unit)
+            }
+            val firestore = db!!
             val profile = getUserProfile(uid)
             if (profile != null && profile.username.isNotBlank()) {
-                runCatching { db.collection("usernames").document(profile.username).delete().await() }
+                runCatching { firestore.collection("usernames").document(profile.username).delete().await() }
             }
             if (profile != null && profile.phoneHash.isNotBlank()) {
-                runCatching { db.collection("phone_directory").document(profile.phoneHash).delete().await() }
+                runCatching { firestore.collection("phone_directory").document(profile.phoneHash).delete().await() }
             }
-            runCatching { db.collection("users").document(uid).collection("private").document("account").delete().await() }
-            db.collection("users").document(uid).delete().await()
-            auth.currentUser?.delete()?.await()
+            runCatching { firestore.collection("users").document(uid).collection("private").document("account").delete().await() }
+            firestore.collection("users").document(uid).delete().await()
+            auth?.currentUser?.delete()?.await()
+            appContext?.let { AuthRepository.signOut(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -840,8 +987,11 @@ class UserRepository(
     suspend fun rotateKeys(context: Context): Result<Unit> {
         return try {
             val uid = requireUserId()
+            if (!isFirestoreActive()) {
+                return LocalVaultStore.updateKeys(context, uid)
+            }
             val bundle = CryptoEngine.rotateSignedPreKey(context, uid)
-            db.collection("users").document(uid).update(
+            db!!.collection("users").document(uid).update(
                 mapOf(
                     "signedPreKeyPublic" to bundle.signedPreKeyPublicBase64,
                     "preKeySignature" to bundle.preKeySignatureBase64,

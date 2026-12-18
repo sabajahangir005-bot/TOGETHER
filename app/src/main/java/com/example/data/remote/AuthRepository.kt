@@ -3,40 +3,15 @@ package com.example.data.remote
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.util.Log
-import androidx.credentials.ClearCredentialStateRequest
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.credentials.exceptions.GetCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.example.crypto.CryptoEngine
+import com.example.data.local.LocalVaultStore
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseException
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
-import java.util.concurrent.TimeUnit
-
-private const val TAG = "Auth"
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -44,249 +19,208 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
-        trySend(auth.currentUser)
+/**
+ * Active authenticated mobile session.
+ */
+data class AuthenticatedSession(
+    val userId: String,
+    val phoneE164: String,
+    val countryName: String,
+    val countryIso: String,
+    val dialCode: String,
+    val displayName: String,
+    val isDevMode: Boolean = true,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Clean authentication contract so production SMS/OTP verification can be plugged in later
+ * without changing the UI or session state management.
+ */
+interface PhoneAuthProviderStrategy {
+    val isOtpVerificationRequired: Boolean
+    fun authenticate(
+        context: Context,
+        dialCode: String,
+        countryName: String,
+        countryIso: String,
+        rawPhoneNumber: String
+    ): Result<AuthenticatedSession>
+}
+
+/**
+ * Development-mode mobile number authentication provider.
+ * Bypasses SMS / OTP / Firebase Phone Auth during testing, immediately creates or
+ * retrieves the user's account from the entered mobile number, and grants direct access.
+ */
+class DevModePhoneAuthProvider : PhoneAuthProviderStrategy {
+    override val isOtpVerificationRequired: Boolean = false
+
+    override fun authenticate(
+        context: Context,
+        dialCode: String,
+        countryName: String,
+        countryIso: String,
+        rawPhoneNumber: String
+    ): Result<AuthenticatedSession> {
+        val digitsOnly = rawPhoneNumber.filter(Char::isDigit)
+        if (digitsOnly.length < 6) {
+            return Result.failure(IllegalArgumentException("Please enter a valid mobile number (at least 6 digits)."))
+        }
+        val normalizedLocal = if (digitsOnly.startsWith("0") && digitsOnly.length >= 8) {
+            digitsOnly.drop(1)
+        } else {
+            digitsOnly
+        }
+        val cleanDial = if (dialCode.startsWith("+")) dialCode else "+$dialCode"
+        val phoneE164 = "$cleanDial$normalizedLocal"
+        val userId = "usr_" + CryptoEngine.sha256Hex("TOGETHER_MOBILE_AUTH:$phoneE164").take(24)
+
+        val profile = LocalVaultStore.ensureMobileAccount(
+            context = context,
+            userId = userId,
+            phoneE164 = phoneE164,
+            countryName = countryName
+        )
+
+        return Result.success(
+            AuthenticatedSession(
+                userId = userId,
+                phoneE164 = phoneE164,
+                countryName = countryName,
+                countryIso = countryIso,
+                dialCode = cleanDial,
+                displayName = profile.displayName,
+                isDevMode = true,
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
     }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
 }
 
 object AuthRepository {
+    private const val PREFS_NAME = "together_auth_session_prefs"
+    private const val KEY_SESSION_JSON = "active_mobile_session"
 
-    fun attemptAutoSignIn(
+    private var activeStrategy: PhoneAuthProviderStrategy = DevModePhoneAuthProvider()
+
+    private val _sessionFlow = MutableStateFlow<AuthenticatedSession?>(null)
+    private var initialized = false
+
+    fun isOtpRequired(): Boolean = activeStrategy.isOtpVerificationRequired
+
+    fun setAuthStrategyForTesting(strategy: PhoneAuthProviderStrategy) {
+        activeStrategy = strategy
+    }
+
+    fun observeSession(context: Context): StateFlow<AuthenticatedSession?> {
+        ensureLoaded(context)
+        return _sessionFlow.asStateFlow()
+    }
+
+    fun currentSession(context: Context? = null): AuthenticatedSession? {
+        if (context != null) ensureLoaded(context)
+        return _sessionFlow.value
+    }
+
+    fun currentUserId(context: Context? = null): String? {
+        if (context != null) ensureLoaded(context)
+        return _sessionFlow.value?.userId
+            ?: runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+    }
+
+    fun isUsingFirebaseAuth(context: Context): Boolean {
+        return runCatching {
+            FirebaseApp.getApps(context).isNotEmpty() && Firebase.auth.currentUser != null
+        }.getOrDefault(false)
+    }
+
+    fun signInWithMobileNumber(
         context: Context,
-        credentialManager: CredentialManager,
-        onAuthSuccess: () -> Unit,
-        onUnauthenticated: () -> Unit,
-        scope: CoroutineScope
-    ) {
-        if (Firebase.auth.currentUser != null) {
-            onAuthSuccess()
-            return
+        dialCode: String,
+        countryName: String,
+        countryIso: String,
+        rawPhoneNumber: String
+    ): Result<AuthenticatedSession> {
+        ensureLoaded(context)
+        val result = activeStrategy.authenticate(
+            context = context.applicationContext,
+            dialCode = dialCode,
+            countryName = countryName,
+            countryIso = countryIso,
+            rawPhoneNumber = rawPhoneNumber
+        )
+        result.onSuccess { session ->
+            persistSession(context, session)
+            _sessionFlow.value = session
         }
-        val activity = context.findActivity() ?: run {
-            onUnauthenticated()
-            return
-        }
-        val clientId = resolveDefaultWebClientId(context) ?: run {
-            onUnauthenticated()
-            return
-        }
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-        scope.launch {
-            try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    val result = signInWithGoogleIdToken(token)
-                    withContext(Dispatchers.Main) {
-                        if (result.isSuccess) onAuthSuccess() else onUnauthenticated()
-                    }
-                } else {
-                    withContext(Dispatchers.Main) { onUnauthenticated() }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) { onUnauthenticated() }
+        return result
+    }
+
+    fun signOut(context: Context, onSignOutComplete: () -> Unit = {}) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SESSION_JSON)
+            .apply()
+        _sessionFlow.value = null
+        runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                Firebase.auth.signOut()
             }
+        }
+        onSignOutComplete()
+    }
+
+    private fun ensureLoaded(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            val raw = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_SESSION_JSON, null)
+            if (!raw.isNullOrBlank()) {
+                val restored = runCatching {
+                    val obj = JSONObject(raw)
+                    AuthenticatedSession(
+                        userId = obj.getString("userId"),
+                        phoneE164 = obj.getString("phoneE164"),
+                        countryName = obj.optString("countryName", "Pakistan"),
+                        countryIso = obj.optString("countryIso", "PK"),
+                        dialCode = obj.optString("dialCode", "+92"),
+                        displayName = obj.optString("displayName", "TOGETHER User"),
+                        isDevMode = obj.optBoolean("isDevMode", true),
+                        createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                    )
+                }.getOrNull()
+                if (restored != null) {
+                    LocalVaultStore.ensureMobileAccount(
+                        context = context.applicationContext,
+                        userId = restored.userId,
+                        phoneE164 = restored.phoneE164,
+                        countryName = restored.countryName
+                    )
+                    _sessionFlow.value = restored
+                }
+            }
+            initialized = true
         }
     }
 
-    suspend fun signInWithGoogleIdToken(
-        idToken: String,
-        firebaseAuthProvider: () -> FirebaseAuth = { Firebase.auth }
-    ): Result<FirebaseUser> {
-        if (idToken.isBlank()) {
-            return Result.failure(IllegalArgumentException("Google Sign-In returned an empty ID token."))
+    private fun persistSession(context: Context, session: AuthenticatedSession) {
+        val obj = JSONObject().apply {
+            put("userId", session.userId)
+            put("phoneE164", session.phoneE164)
+            put("countryName", session.countryName)
+            put("countryIso", session.countryIso)
+            put("dialCode", session.dialCode)
+            put("displayName", session.displayName)
+            put("isDevMode", session.isDevMode)
+            put("createdAtMillis", session.createdAtMillis)
         }
-        return try {
-            val firebaseAuth = firebaseAuthProvider()
-            val authResult = firebaseAuth.signInWithCredential(
-                GoogleAuthProvider.getCredential(idToken, null)
-            ).await()
-            val user = authResult.user ?: firebaseAuth.currentUser
-            if (user != null) {
-                Result.success(user)
-            } else {
-                Result.failure(IllegalStateException("Firebase sign-in completed without an active user session."))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Firebase signInWithCredential failed", e)
-            Result.failure(e)
-        }
-    }
-
-    fun onGoogleSignInClicked(
-        context: Context,
-        credentialManager: CredentialManager,
-        onAuthSuccess: () -> Unit,
-        onAuthError: (String) -> Unit,
-        scope: CoroutineScope,
-        onAuthCancelled: () -> Unit = {}
-    ) {
-        val activity = context.findActivity() ?: run {
-            onAuthError("Unable to launch Google Sign-In without an Activity context")
-            return
-        }
-        val clientId = resolveDefaultWebClientId(context) ?: run {
-            onAuthError("Google Sign-In configuration missing: add GOOGLE_SERVICES_JSON secret and rebuild APK.")
-            return
-        }
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
-        scope.launch {
-            try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    val signInResult = signInWithGoogleIdToken(token)
-                    withContext(Dispatchers.Main) {
-                        signInResult.onSuccess {
-                            onAuthSuccess()
-                        }.onFailure { err ->
-                            val msg = when (err) {
-                                is FirebaseAuthException ->
-                                    "Firebase Auth [${err.errorCode}]: ${err.localizedMessage ?: "Sign-in rejected"}"
-                                else ->
-                                    err.localizedMessage ?: "Firebase authentication failed"
-                            }
-                            onAuthError(msg)
-                        }
-                    }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        onAuthError("Unexpected credential type (${cred.type}) returned by Google Sign-In.")
-                    }
-                }
-            } catch (e: GetCredentialCancellationException) {
-                Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-                val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
-                    ?: e.message?.takeIf { it.isNotBlank() }
-                withContext(Dispatchers.Main) {
-                    if (detail != null &&
-                        !detail.contains("activity is cancelled by the user", ignoreCase = true) &&
-                        !detail.contains("user canceled", ignoreCase = true) &&
-                        !detail.contains("user cancelled", ignoreCase = true)
-                    ) {
-                        onAuthError("Google Sign-In did not complete: $detail")
-                    } else {
-                        onAuthCancelled()
-                    }
-                }
-            } catch (e: GetCredentialException) {
-                Log.e(TAG, "CredentialManager error [${e.type}]: ${e.errorMessage}", e)
-                val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
-                    ?: e.localizedMessage
-                    ?: e.type
-                withContext(Dispatchers.Main) {
-                    onAuthError("Google Sign-In error (${e.javaClass.simpleName}): $detail")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Google Sign-In failed", e)
-                withContext(Dispatchers.Main) {
-                    onAuthError(e.localizedMessage ?: "Google Sign-In failed")
-                }
-            }
-        }
-    }
-
-    /**
-     * Real Firebase Phone Auth OTP verification (can sign in or link to current Google user).
-     */
-    fun startPhoneVerification(
-        context: Context,
-        phoneE164: String,
-        onCodeSent: (String) -> Unit,
-        onAutoVerified: (PhoneAuthCredential) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val activity = context.findActivity() ?: run {
-            onError("Phone verification requires an active Activity.")
-            return
-        }
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                onAutoVerified(credential)
-            }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                Log.e(TAG, "Phone verification failed", e)
-                onError(e.localizedMessage ?: "Phone verification failed. Ensure Phone Auth is enabled in Firebase Console.")
-            }
-
-            override fun onCodeSent(
-                verificationId: String,
-                token: PhoneAuthProvider.ForceResendingToken
-            ) {
-                onCodeSent(verificationId)
-            }
-        }
-        val options = PhoneAuthOptions.newBuilder(Firebase.auth)
-            .setPhoneNumber(phoneE164)
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(activity)
-            .setCallbacks(callbacks)
-            .build()
-        PhoneAuthProvider.verifyPhoneNumber(options)
-    }
-
-    suspend fun completePhoneVerification(
-        credential: PhoneAuthCredential,
-        linkToExistingUser: Boolean
-    ): Result<Unit> {
-        return try {
-            val currentUser = Firebase.auth.currentUser
-            if (linkToExistingUser && currentUser != null) {
-                currentUser.linkWithCredential(credential).await()
-            } else {
-                Firebase.auth.signInWithCredential(credential).await()
-            }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Phone credential sign-in/link failed", e)
-            Result.failure(e)
-        }
-    }
-
-    fun signOut(
-        credentialManager: CredentialManager,
-        scope: CoroutineScope,
-        onSignOutComplete: () -> Unit = {}
-    ) {
-        scope.launch {
-            withContext(NonCancellable) {
-                try {
-                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to clear credential state: ${e.message}")
-                } finally {
-                    Firebase.auth.signOut()
-                    onSignOutComplete()
-                }
-            }
-        }
-    }
-
-    private fun resolveDefaultWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId == 0) return null
-        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SESSION_JSON, obj.toString())
+            .commit()
     }
 }

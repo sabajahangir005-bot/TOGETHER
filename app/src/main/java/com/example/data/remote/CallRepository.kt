@@ -3,15 +3,16 @@ package com.example.data.remote
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.data.local.LocalVaultStore
 import com.example.data.model.CallSession
 import com.example.data.model.IceCandidateDoc
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -38,23 +39,38 @@ import org.webrtc.SessionDescription
 private const val TAG = "CallRepository"
 
 class CallRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+            } else null
+        }.getOrNull(),
+        auth = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull(),
+        appContext = context.applicationContext
     )
 
+    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in before accessing calls.")
+        AuthRepository.currentUserId(appContext)
+            ?: auth?.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with your mobile number before accessing calls.")
 
     fun observeCalls(userId: String): Flow<List<CallSession>> = flow {
-        val path = "calls"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeCalls(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection(path)
+            firestore.collection("calls")
                 .whereArrayContains("participantUids", userId)
                 .snapshots()
                 .map { snap ->
@@ -62,41 +78,38 @@ class CallRepository(
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeCalls(ctx, userId)) else throw error
                 }
         )
     }
 
     fun observeCall(callId: String): Flow<CallSession?> = flow {
-        val path = "calls/$callId"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeCall(ctx, callId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("calls").document(callId)
+            firestore.collection("calls").document(callId)
                 .snapshots()
                 .map { snap ->
                     if (!snap.exists()) null
                     else snap.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeCall(ctx, callId)) else throw error
                 }
         )
     }
 
     fun observeIceCandidates(callId: String, currentUserId: String): Flow<List<IceCandidateDoc>> = flow {
+        if (!isFirestoreActive()) {
+            emit(emptyList())
+            return@flow
+        }
         emitAll(
-            db.collection("calls").document(callId).collection("candidates")
+            db!!.collection("calls").document(callId).collection("candidates")
                 .whereArrayContains("participantUids", currentUserId)
                 .snapshots()
                 .map { snap -> snap.toObjects(IceCandidateDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -111,8 +124,13 @@ class CallRepository(
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            if (!isFirestoreActive()) {
+                val ctx = appContext ?: return Result.failure(IllegalStateException("Context missing"))
+                val id = LocalVaultStore.startCall(ctx, uid, callerName, participantUids, callType, offerSdp)
+                return Result.success(id)
+            }
             val participants = (participantUids + uid).distinct().take(16)
-            val ref = db.collection("calls").document()
+            val ref = db!!.collection("calls").document()
             ref.set(
                 mapOf(
                     "callerUid" to uid,
@@ -144,6 +162,12 @@ class CallRepository(
     ): Result<Unit> {
         return try {
             requireUserId()
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateCall(ctx, callId, status, answerSdp, offerSdp, durationSec)
+                }
+                return Result.success(Unit)
+            }
             val updates = mutableMapOf<String, Any>(
                 "status" to status,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -151,7 +175,7 @@ class CallRepository(
             if (answerSdp != null) updates["answerSdp"] = answerSdp.take(32000)
             if (offerSdp != null) updates["offerSdp"] = offerSdp.take(32000)
             if (durationSec != null) updates["durationSec"] = durationSec
-            db.collection("calls").document(callId).update(updates).await()
+            db!!.collection("calls").document(callId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -168,9 +192,10 @@ class CallRepository(
         sdpMLineIndex: Int,
         candidate: String
     ) {
-        val uid = auth.currentUser?.uid ?: return
+        if (!isFirestoreActive()) return
+        val uid = auth?.currentUser?.uid ?: return
         runCatching {
-            db.collection("calls").document(callId).collection("candidates").document()
+            db!!.collection("calls").document(callId).collection("candidates").document()
                 .set(
                     mapOf(
                         "senderUid" to uid,

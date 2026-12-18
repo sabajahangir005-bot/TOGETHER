@@ -2,11 +2,13 @@ package com.example.data.remote
 
 import android.content.Context
 import com.example.R
+import com.example.data.local.LocalVaultStore
 import com.example.data.model.SupportMessage
 import com.example.data.model.SupportTicket
 import com.example.data.model.Whiteboard
 import com.example.data.model.WhiteboardStroke
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -15,6 +17,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -22,47 +25,74 @@ import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
 class WhiteboardRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+            } else null
+        }.getOrNull(),
+        auth = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull(),
+        appContext = context.applicationContext
     )
 
+    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
+        AuthRepository.currentUserId(appContext)
+            ?: auth?.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with your mobile number.")
 
     fun observeWhiteboards(userId: String): Flow<List<Whiteboard>> = flow {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeWhiteboards(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("whiteboards")
+            firestore.collection("whiteboards")
                 .whereArrayContains("memberUids", userId)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Whiteboard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
+                .catch { if (ctx != null) emitAll(LocalVaultStore.observeWhiteboards(ctx, userId)) }
         )
     }
 
     fun observeStrokes(boardId: String, userId: String): Flow<List<WhiteboardStroke>> = flow {
+        if (!isFirestoreActive()) {
+            emitAll(LocalVaultStore.observeStrokes(boardId, userId))
+            return@flow
+        }
         emitAll(
-            db.collection("whiteboards").document(boardId).collection("strokes")
+            db!!.collection("whiteboards").document(boardId).collection("strokes")
                 .whereArrayContains("memberUids", userId)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(WhiteboardStroke::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
+                .catch { emitAll(LocalVaultStore.observeStrokes(boardId, userId)) }
         )
     }
 
     suspend fun createWhiteboard(title: String, invitedUids: List<String>): Result<String> {
         return try {
             val uid = requireUserId()
+            if (!isFirestoreActive()) {
+                val ctx = appContext ?: return Result.failure(IllegalStateException("Context missing"))
+                return Result.success(LocalVaultStore.createWhiteboard(ctx, uid, title, invitedUids))
+            }
             val members = (invitedUids + uid).distinct().take(30)
-            val ref = db.collection("whiteboards").document()
+            val ref = db!!.collection("whiteboards").document()
             ref.set(
                 mapOf(
                     "ownerUid" to uid,
@@ -91,7 +121,10 @@ class WhiteboardRepository(
     ): Result<String> {
         return try {
             val uid = requireUserId()
-            val ref = db.collection("whiteboards").document(board.id).collection("strokes").document()
+            if (!isFirestoreActive()) {
+                return Result.success(LocalVaultStore.addStroke(board, uid, tool, colorHex, strokeWidth, pointsJson, text))
+            }
+            val ref = db!!.collection("whiteboards").document(board.id).collection("strokes").document()
             val payload = mutableMapOf<String, Any>(
                 "authorUid" to uid,
                 "memberUids" to board.memberUids,
@@ -116,7 +149,11 @@ class WhiteboardRepository(
     suspend fun setStrokeUndone(boardId: String, strokeId: String, undone: Boolean): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("whiteboards").document(boardId)
+            if (!isFirestoreActive()) {
+                LocalVaultStore.setStrokeUndone(boardId, strokeId, undone)
+                return Result.success(Unit)
+            }
+            db!!.collection("whiteboards").document(boardId)
                 .collection("strokes").document(strokeId)
                 .update(mapOf("undone" to undone)).await()
             Result.success(Unit)
@@ -131,9 +168,13 @@ class WhiteboardRepository(
     suspend fun clearBoard(boardId: String, strokes: List<WhiteboardStroke>): Result<Unit> {
         return try {
             requireUserId()
+            if (!isFirestoreActive()) {
+                LocalVaultStore.clearBoard(boardId)
+                return Result.success(Unit)
+            }
             for (s in strokes) {
                 runCatching {
-                    db.collection("whiteboards").document(boardId)
+                    db!!.collection("whiteboards").document(boardId)
                         .collection("strokes").document(s.id).delete().await()
                 }
             }
@@ -147,39 +188,62 @@ class WhiteboardRepository(
 }
 
 class SupportRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+            } else null
+        }.getOrNull(),
+        auth = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull(),
+        appContext = context.applicationContext
     )
 
+    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
+        AuthRepository.currentUserId(appContext)
+            ?: auth?.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with your mobile number.")
 
     fun observeMyTickets(userId: String): Flow<List<SupportTicket>> = flow {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeTickets(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("support_tickets")
+            firestore.collection("support_tickets")
                 .whereEqualTo("userId", userId)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SupportTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
+                .catch { if (ctx != null) emitAll(LocalVaultStore.observeTickets(ctx, userId)) }
         )
     }
 
     fun observeTicketMessages(ticketId: String, userId: String): Flow<List<SupportMessage>> = flow {
+        if (!isFirestoreActive()) {
+            emitAll(LocalVaultStore.observeTicketMessages(ticketId, userId))
+            return@flow
+        }
         emitAll(
-            db.collection("support_tickets").document(ticketId).collection("messages")
+            db!!.collection("support_tickets").document(ticketId).collection("messages")
                 .whereEqualTo("userId", userId)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SupportMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
+                .catch { emitAll(LocalVaultStore.observeTicketMessages(ticketId, userId)) }
         )
     }
 
@@ -196,8 +260,13 @@ class SupportRepository(
             require(cleanSubj.length >= 3) { "Subject must be at least 3 characters." }
             require(cleanDesc.length >= 5) { "Description must be at least 5 characters." }
 
+            if (!isFirestoreActive()) {
+                val ctx = appContext ?: return Result.failure(IllegalStateException("Context missing"))
+                return Result.success(LocalVaultStore.submitTicket(ctx, uid, category, cleanSubj, cleanDesc, reportedUserId))
+            }
+
             val ticketNum = "TGR-${10000 + Random.nextInt(89999)}"
-            val ref = db.collection("support_tickets").document()
+            val ref = db!!.collection("support_tickets").document()
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "ticketNumber" to ticketNum,
@@ -211,7 +280,6 @@ class SupportRepository(
             if (reportedUserId.isNotBlank()) payload["reportedUserId"] = reportedUserId.take(128)
             ref.set(payload).await()
 
-            // Initial user message in thread
             ref.collection("messages").document().set(
                 mapOf(
                     "userId" to uid,
@@ -244,7 +312,11 @@ class SupportRepository(
     suspend fun postSupportMessage(ticketId: String, senderRole: String, text: String): Result<Unit> {
         return try {
             val uid = requireUserId()
-            db.collection("support_tickets").document(ticketId).collection("messages").document().set(
+            if (!isFirestoreActive()) {
+                LocalVaultStore.postSupportMessage(ticketId, uid, senderRole, text)
+                return Result.success(Unit)
+            }
+            db!!.collection("support_tickets").document(ticketId).collection("messages").document().set(
                 mapOf(
                     "userId" to uid,
                     "senderRole" to senderRole,
@@ -264,7 +336,11 @@ class SupportRepository(
     suspend fun markTicketResolved(ticketId: String): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("support_tickets").document(ticketId).update(
+            if (!isFirestoreActive()) {
+                appContext?.let { LocalVaultStore.resolveTicket(it, ticketId) }
+                return Result.success(Unit)
+            }
+            db!!.collection("support_tickets").document(ticketId).update(
                 mapOf("status" to "resolved", "updatedAt" to FieldValue.serverTimestamp())
             ).await()
             Result.success(Unit)

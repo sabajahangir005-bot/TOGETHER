@@ -31,12 +31,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OndemandVideo
@@ -45,22 +45,18 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,18 +72,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.model.PrivateAccount
 import com.example.data.model.UserProfile
 import com.example.data.remote.AuthRepository
-import com.example.data.remote.findActivity
 import com.example.ui.theme.TealAccent
 import com.example.ui.theme.VioletPrimary
-import com.google.firebase.auth.PhoneAuthProvider
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -301,35 +295,13 @@ fun AuthScreen(
     onAuthenticated: () -> Unit
 ) {
     val context = LocalContext.current
-    val activityContext = remember(context) { context.findActivity() ?: context }
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(activityContext) { CredentialManager.create(activityContext) }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var infoMessage by remember { mutableStateOf<String?>(null) }
-    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
-
-    // Phone Auth OTP states
-    var selectedCountry by remember { mutableStateOf(GLOBAL_COUNTRIES.first()) }
+    var selectedCountry by remember {
+        mutableStateOf(GLOBAL_COUNTRIES.firstOrNull { it.iso == "PK" } ?: GLOBAL_COUNTRIES.first())
+    }
     var showCountryDialog by remember { mutableStateOf(false) }
     var localPhone by remember { mutableStateOf("") }
-    var verificationId by remember { mutableStateOf<String?>(null) }
-    var otpCode by remember { mutableStateOf("") }
-
-    // Attempt Credential Manager silent auto-sign-in once
-    LaunchedEffect(Unit) {
-        autoSignInJob = scope.launch {
-            AuthRepository.attemptAutoSignIn(
-                context = activityContext,
-                credentialManager = credentialManager,
-                onAuthSuccess = onAuthenticated,
-                onUnauthenticated = {},
-                scope = this
-            )
-        }
-    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     if (showCountryDialog) {
         CountryCodePickerDialog(
@@ -351,7 +323,10 @@ fun AuthScreen(
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(modifier = Modifier.widthIn(max = 520.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.widthIn(max = 520.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_nebula),
                 contentDescription = "TOGETHER hero banner",
@@ -375,25 +350,13 @@ fun AuthScreen(
             )
             Spacer(Modifier.height(20.dp))
 
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0; errorMessage = null },
-                    text = { Text("Google Sign-In") }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1; errorMessage = null },
-                    text = { Text("Phone OTP") }
-                )
-            }
-            Spacer(Modifier.height(20.dp))
-
             if (errorMessage != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("auth_error_banner")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner")
                 ) {
                     Text(
                         text = errorMessage!!,
@@ -404,161 +367,125 @@ fun AuthScreen(
                 }
                 Spacer(Modifier.height(14.dp))
             }
-            if (infoMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("auth_info_banner")
-                ) {
-                    Text(
-                        text = infoMessage!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-            }
 
-            if (selectedTab == 0) {
-                GlassCard {
+            GlassCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhoneAndroid,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
                     Text(
-                        "Zero-Trust Google Identity",
+                        "Mobile Number Login",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Authenticate with your verified Google account via Android Credential Manager. Persistent sessions and optional Google Authenticator 2FA protect your private vault.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    GradientButton(
-                        text = if (isLoading) "Signing in..." else "Continue with Google",
-                        enabled = !isLoading,
-                        testTagName = "google_sign_in_button",
-                        onClick = {
-                            autoSignInJob?.cancel()
-                            isLoading = true
-                            errorMessage = null
-                            infoMessage = null
-                            AuthRepository.onGoogleSignInClicked(
-                                context = activityContext,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthenticated()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                onAuthCancelled = {
-                                    isLoading = false
-                                    infoMessage = "Sign-in cancelled. Tap Continue with Google to retry."
-                                },
-                                scope = scope
-                            )
-                        }
                     )
                 }
-            } else {
-                GlassCard {
-                    Text(
-                        "International Phone Verification",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Select your country and enter your mobile number to sign in directly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+
+                // Country selector displaying Flag + Country Name + Dialing Code (Pakistan +92 default)
+                OutlinedButton(
+                    onClick = { showCountryDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .testTag("country_picker_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = { showCountryDialog = true },
-                            modifier = Modifier.heightIn(min = 56.dp)
-                        ) {
-                            Text("${isoToFlagEmoji(selectedCountry.iso)} ${selectedCountry.iso} ${selectedCountry.dialCode}")
-                        }
-                        OutlinedTextField(
-                            value = localPhone,
-                            onValueChange = { localPhone = it.filter(Char::isDigit) },
-                            label = { Text("Phone Number") },
-                            singleLine = true,
+                        Text(
+                            text = "${isoToFlagEmoji(selectedCountry.iso)}  ${selectedCountry.name} (${selectedCountry.dialCode})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (verificationId == null) {
-                        GradientButton(
-                            text = if (isLoading) "Sending SMS OTP..." else "Send Verification Code",
-                            enabled = !isLoading && localPhone.length >= 6,
-                            testTagName = "send_phone_otp_button",
-                            onClick = {
-                                isLoading = true
-                                errorMessage = null
-                                val e164 = "${selectedCountry.dialCode}$localPhone"
-                                AuthRepository.startPhoneVerification(
-                                    context = context,
-                                    phoneE164 = e164,
-                                    onCodeSent = { verId ->
-                                        isLoading = false
-                                        verificationId = verId
-                                        infoMessage = "SMS code sent to $e164."
-                                    },
-                                    onAutoVerified = { cred ->
-                                        scope.launch {
-                                            val res = AuthRepository.completePhoneVerification(cred, false)
-                                            isLoading = false
-                                            res.onSuccess { onAuthenticated() }
-                                                .onFailure { errorMessage = it.localizedMessage }
-                                        }
-                                    },
-                                    onError = { msg ->
-                                        isLoading = false
-                                        errorMessage = msg
-                                    }
-                                )
-                            }
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) otpCode = it },
-                            label = { Text("6-Digit SMS Code") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        GradientButton(
-                            text = if (isLoading) "Verifying..." else "Verify & Sign In",
-                            enabled = !isLoading && otpCode.length == 6,
-                            testTagName = "verify_phone_otp_button",
-                            onClick = {
-                                val verId = verificationId ?: return@GradientButton
-                                isLoading = true
-                                val cred = PhoneAuthProvider.getCredential(verId, otpCode)
-                                scope.launch {
-                                    val res = AuthRepository.completePhoneVerification(cred, false)
-                                    isLoading = false
-                                    res.onSuccess { onAuthenticated() }
-                                        .onFailure { errorMessage = it.localizedMessage }
-                                }
-                            }
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = "Choose country code"
                         )
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = localPhone,
+                    onValueChange = {
+                        localPhone = it.filter(Char::isDigit)
+                        errorMessage = null
+                    },
+                    label = { Text("Mobile Number") },
+                    placeholder = { Text("e.g. 3001234567") },
+                    prefix = {
+                        Text(
+                            text = "${selectedCountry.dialCode} ",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mobile_number_input")
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                GradientButton(
+                    text = "Continue",
+                    enabled = localPhone.length >= 6,
+                    testTagName = "mobile_login_button",
+                    onClick = {
+                        errorMessage = null
+                        val res = AuthRepository.signInWithMobileNumber(
+                            context = context.applicationContext,
+                            dialCode = selectedCountry.dialCode,
+                            countryName = selectedCountry.name,
+                            countryIso = selectedCountry.iso,
+                            rawPhoneNumber = localPhone
+                        )
+                        res.onSuccess {
+                            onAuthenticated()
+                        }.onFailure { err ->
+                            errorMessage = err.localizedMessage ?: "Unable to sign in with this mobile number."
+                        }
+                    }
+                )
             }
 
             Spacer(Modifier.height(18.dp))
             GlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.VerifiedUser, contentDescription = "Account recovery info", tint = MaterialTheme.colorScheme.secondary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Default.VerifiedUser,
+                        contentDescription = "Account access info",
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
                     Column {
-                        Text("Account Recovery & Security", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Signed in with Google? Your account recovers seamlessly on any device via Google Identity. If 2FA is active, use Google Authenticator or one of your 8 backup codes.",
+                            "Instant Access (Testing Mode)",
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            "OTP verification is disabled for testing. Entering any valid mobile number automatically creates or restores your TOGETHER account and opens the main screen.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -599,7 +526,7 @@ fun TwoFactorVerifyScreen(
             Text("Two-Step Verification", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Enter the 6-digit code from Google Authenticator or an 8-character backup recovery code (e.g. ABCD-1234).",
+                "Enter the 6-digit code from your Authenticator app or an 8-character backup recovery code (e.g. ABCD-1234).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -632,7 +559,7 @@ fun TwoFactorVerifyScreen(
             )
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = onSignOut) {
-                Text("Sign out (${account.email.ifBlank { "Account" }})")
+                Text("Sign out (${account.phoneE164.ifBlank { "Account" }})")
             }
         }
     }

@@ -110,7 +110,7 @@ fun MyAccountScreen(
                         showDeleteConfirm = false
                         scope.launch {
                             onDeleteAccount().onFailure {
-                                onShowMessage(it.localizedMessage ?: "Re-authenticate with Google before deleting your account.")
+                                onShowMessage(it.localizedMessage ?: "Unable to delete account right now.")
                             }
                         }
                     }
@@ -171,10 +171,10 @@ fun MyAccountScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Google Email: ${privateAccount?.email?.ifBlank { "Linked via Phone" } ?: "Loading..."}", style = MaterialTheme.typography.bodySmall)
-                    Text("Linked Phone: ${privateAccount?.phoneE164?.ifBlank { "Not linked" } ?: "Not linked"}", style = MaterialTheme.typography.bodySmall)
+                    Text("Mobile Number: ${privateAccount?.phoneE164?.ifBlank { "Not linked" } ?: "Loading..."}", style = MaterialTheme.typography.bodySmall)
+                    Text("Auth Mode: Mobile Number (Test Mode)", style = MaterialTheme.typography.bodySmall)
                     Text("Country: ${myProfile?.country?.ifBlank { "Global" } ?: "Global"}", style = MaterialTheme.typography.bodySmall)
-                    Text("2FA Status: ${if (privateAccount?.twoFactorEnabled == true) "Enabled (Google Authenticator)" else "Disabled"}", style = MaterialTheme.typography.bodySmall, color = TealAccent)
+                    Text("2FA Status: ${if (privateAccount?.twoFactorEnabled == true) "Enabled (TOTP Authenticator)" else "Disabled"}", style = MaterialTheme.typography.bodySmall, color = TealAccent)
                 }
             }
 

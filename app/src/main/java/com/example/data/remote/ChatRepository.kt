@@ -4,10 +4,13 @@ import android.content.Context
 import com.example.R
 import com.example.crypto.CryptoEngine
 import com.example.data.local.AntiDeleteCacheEntity
+import com.example.data.local.LocalVaultStore
 import com.example.data.local.TogetherRoomDb
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 data class DecryptedChatMessage(
     val raw: ChatMessage,
@@ -32,23 +36,39 @@ data class DecryptedChatMessage(
 )
 
 class ChatRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+            } else null
+        }.getOrNull(),
+        auth = runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull(),
+        appContext = context.applicationContext
     )
 
+    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing chats.")
+        AuthRepository.currentUserId(appContext)
+            ?: auth?.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with your mobile number before accessing chats.")
 
     fun observeConversations(userId: String): Flow<List<Conversation>> = flow {
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeConversations(ctx, userId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         val path = "conversations"
         emitAll(
-            db.collection(path)
+            firestore.collection(path)
                 .whereArrayContains("memberUids", userId)
                 .snapshots()
                 .map { snap ->
@@ -56,46 +76,42 @@ class ChatRepository(
                         .sortedByDescending { it.lastMessageAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeConversations(ctx, userId))
+                    else throw error
                 }
         )
     }
 
     fun observeConversation(conversationId: String): Flow<Conversation?> = flow {
-        val path = "conversations/$conversationId"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeConversation(ctx, conversationId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("conversations").document(conversationId)
+            firestore.collection("conversations").document(conversationId)
                 .snapshots()
                 .map { snap ->
                     if (!snap.exists()) null
                     else snap.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser != null) {
-                        handleFirestoreError(toLog, OperationType.GET, path)
-                    }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeConversation(ctx, conversationId))
+                    else throw error
                 }
         )
     }
 
     fun observeMessages(conversationId: String, currentUserId: String): Flow<List<ChatMessage>> = flow {
-        val path = "conversations/$conversationId/messages"
+        val ctx = appContext
+        if (!isFirestoreActive() && ctx != null) {
+            emitAll(LocalVaultStore.observeMessages(ctx, conversationId, currentUserId))
+            return@flow
+        }
+        val firestore = db ?: return@flow
         emitAll(
-            db.collection("conversations").document(conversationId)
+            firestore.collection("conversations").document(conversationId)
                 .collection("messages")
                 .whereArrayContains("visibleToUids", currentUserId)
                 .snapshots()
@@ -104,15 +120,8 @@ class ChatRepository(
                         .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
                 .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == currentUserId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
+                    if (ctx != null) emitAll(LocalVaultStore.observeMessages(ctx, conversationId, currentUserId))
+                    else throw error
                 }
         )
     }
@@ -151,9 +160,14 @@ class ChatRepository(
         return try {
             val uid = requireUserId()
             check(uid == myUid)
+            if (!isFirestoreActive()) {
+                val ctx = appContext ?: return Result.failure(IllegalStateException("Context missing"))
+                val convId = LocalVaultStore.getOrCreateDirectConversation(ctx, myUid, peerUid, peerDisplayName)
+                return Result.success(convId)
+            }
             val ordered = listOf(myUid, peerUid).sorted()
             val convId = "dm_${ordered[0]}_${ordered[1]}".take(120)
-            val docRef = db.collection("conversations").document(convId)
+            val docRef = db!!.collection("conversations").document(convId)
             val existing = docRef.get().await()
             if (!existing.exists()) {
                 docRef.set(
@@ -189,8 +203,13 @@ class ChatRepository(
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            if (!isFirestoreActive()) {
+                val ctx = appContext ?: return Result.failure(IllegalStateException("Context missing"))
+                val convId = LocalVaultStore.createGroupConversation(ctx, uid, title, description, memberUids)
+                return Result.success(convId)
+            }
             val members = (memberUids + uid).distinct().take(50)
-            val docRef = db.collection("conversations").document()
+            val docRef = db!!.collection("conversations").document()
             docRef.set(
                 mapOf(
                     "type" to "group",
@@ -237,8 +256,11 @@ class ChatRepository(
 
             for (memberId in members) {
                 if (memberId == uid) continue
-                val snap = db.collection("users").document(memberId).get().await()
-                val pub = snap.getString("identityKeyPublic").orEmpty()
+                val pub = if (isFirestoreActive()) {
+                    db!!.collection("users").document(memberId).get().await().getString("identityKeyPublic").orEmpty()
+                } else {
+                    LocalVaultStore.getProfile(context, memberId)?.identityKeyPublic.orEmpty()
+                }
                 if (pub.isNotBlank()) {
                     recipientKeys[memberId] = pub
                 }
@@ -259,7 +281,6 @@ class ChatRepository(
                     recipientPublicKeysByUid = recipientKeys,
                     ratchetCounter = counter
                 )
-                // Pack iv + ephemeralKey + wrappedKeys + ciphertext into JSON for attachment decryption
                 val attJson = JSONObject().apply {
                     put("c", attEnvelope.ciphertextBase64)
                     put("iv", attEnvelope.ivBase64)
@@ -274,35 +295,6 @@ class ChatRepository(
                 System.currentTimeMillis() + (conversation.disappearingSeconds * 1000L)
             } else 0L
 
-            val msgRef = db.collection("conversations").document(conversation.id).collection("messages").document()
-            val payload = mutableMapOf<String, Any>(
-                "conversationId" to conversation.id,
-                "senderUid" to uid,
-                "senderName" to senderName.take(80),
-                "senderType" to "human",
-                "messageType" to messageType,
-                "memberUids" to members,
-                "visibleToUids" to members,
-                "ciphertext" to envelope.ciphertextBase64,
-                "iv" to envelope.ivBase64,
-                "ephemeralPublicKey" to envelope.ephemeralPublicKeyBase64,
-                "ratchetCounter" to envelope.ratchetCounter,
-                "wrappedKeyByUid" to envelope.wrappedKeyByUid,
-                "deliveryStatus" to "sent",
-                "pinned" to false,
-                "edited" to false,
-                "deletedForEveryone" to false,
-                "expiresAtMs" to expiresAtMs,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (attachmentCipherB64.isNotBlank()) payload["attachmentCiphertext"] = attachmentCipherB64
-            if (attachmentMeta.isNotBlank()) payload["attachmentMeta"] = attachmentMeta.take(1024)
-            if (replyToId.isNotBlank()) payload["replyToId"] = replyToId
-            if (replyPreview.isNotBlank()) payload["replyPreview"] = replyPreview.take(200)
-
-            msgRef.set(payload).await()
-
             val summaryPreview = when (messageType) {
                 "voice" -> "🔒 Encrypted voice message"
                 "image" -> "🔒 Encrypted photo"
@@ -311,19 +303,83 @@ class ChatRepository(
                 "contact" -> "👤 Shared encrypted contact"
                 else -> "🔒 Encrypted message"
             }
-            db.collection("conversations").document(conversation.id).update(
-                mapOf(
-                    "lastMessagePreview" to summaryPreview,
-                    "lastSenderUid" to uid,
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
+
+            val msgId: String
+            if (!isFirestoreActive()) {
+                msgId = "msg_" + UUID.randomUUID().toString().take(16)
+                val now = Timestamp.now()
+                LocalVaultStore.upsertMessage(
+                    context = context,
+                    convId = conversation.id,
+                    message = ChatMessage(
+                        id = msgId,
+                        conversationId = conversation.id,
+                        senderUid = uid,
+                        senderName = senderName.take(80),
+                        senderType = "human",
+                        messageType = messageType,
+                        memberUids = members,
+                        visibleToUids = members,
+                        ciphertext = envelope.ciphertextBase64,
+                        iv = envelope.ivBase64,
+                        ephemeralPublicKey = envelope.ephemeralPublicKeyBase64,
+                        ratchetCounter = envelope.ratchetCounter,
+                        wrappedKeyByUid = envelope.wrappedKeyByUid,
+                        attachmentCiphertext = attachmentCipherB64,
+                        attachmentMeta = attachmentMeta.take(1024),
+                        replyToId = replyToId,
+                        replyPreview = replyPreview.take(200),
+                        deliveryStatus = "sent",
+                        expiresAtMs = expiresAtMs,
+                        createdAt = now,
+                        updatedAt = now
+                    ),
+                    summaryPreview = summaryPreview
+                )
+            } else {
+                val msgRef = db!!.collection("conversations").document(conversation.id).collection("messages").document()
+                val payload = mutableMapOf<String, Any>(
+                    "conversationId" to conversation.id,
+                    "senderUid" to uid,
+                    "senderName" to senderName.take(80),
+                    "senderType" to "human",
+                    "messageType" to messageType,
+                    "memberUids" to members,
+                    "visibleToUids" to members,
+                    "ciphertext" to envelope.ciphertextBase64,
+                    "iv" to envelope.ivBase64,
+                    "ephemeralPublicKey" to envelope.ephemeralPublicKeyBase64,
+                    "ratchetCounter" to envelope.ratchetCounter,
+                    "wrappedKeyByUid" to envelope.wrappedKeyByUid,
+                    "deliveryStatus" to "sent",
+                    "pinned" to false,
+                    "edited" to false,
+                    "deletedForEveryone" to false,
+                    "expiresAtMs" to expiresAtMs,
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+                if (attachmentCipherB64.isNotBlank()) payload["attachmentCiphertext"] = attachmentCipherB64
+                if (attachmentMeta.isNotBlank()) payload["attachmentMeta"] = attachmentMeta.take(1024)
+                if (replyToId.isNotBlank()) payload["replyToId"] = replyToId
+                if (replyPreview.isNotBlank()) payload["replyPreview"] = replyPreview.take(200)
+
+                msgRef.set(payload).await()
+                msgId = msgRef.id
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to summaryPreview,
+                        "lastSenderUid" to uid,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
 
             if (antiDeleteEnabled) {
                 TogetherRoomDb.getInstance(context).localDao().cacheDecryptedMessage(
                     AntiDeleteCacheEntity(
-                        messageId = msgRef.id,
+                        messageId = msgId,
                         conversationId = conversation.id,
                         senderName = senderName,
                         plaintext = plaintext,
@@ -332,7 +388,7 @@ class ChatRepository(
                 )
             }
 
-            Result.success(msgRef.id)
+            Result.success(msgId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -370,7 +426,31 @@ class ChatRepository(
             val members = conversation.memberUids.ifEmpty { listOf(uid) }
             val visibleTo = if (sharedWithMembers) members else listOf(uid)
             val type = if (isPrompt) "ai_prompt" else "ai_response"
-            val msgRef = db.collection("conversations").document(conversation.id).collection("messages").document()
+            if (!isFirestoreActive()) {
+                val ctx = appContext ?: return Result.failure(IllegalStateException("Context missing"))
+                val id = "ai_" + UUID.randomUUID().toString().take(16)
+                val now = Timestamp.now()
+                LocalVaultStore.upsertMessage(
+                    context = ctx,
+                    convId = conversation.id,
+                    message = ChatMessage(
+                        id = id,
+                        conversationId = conversation.id,
+                        senderUid = uid,
+                        senderName = if (isPrompt) senderName.take(80) else "TOGETHER AI ✨",
+                        senderType = type,
+                        messageType = type,
+                        memberUids = members,
+                        visibleToUids = visibleTo,
+                        aiPlaintext = text.take(64000),
+                        deliveryStatus = "read",
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+                return Result.success(id)
+            }
+            val msgRef = db!!.collection("conversations").document(conversation.id).collection("messages").document()
             msgRef.set(
                 mapOf(
                     "conversationId" to conversation.id,
@@ -401,14 +481,17 @@ class ChatRepository(
     suspend fun shareAiMessageWithConversation(conversation: Conversation, messageId: String): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("conversations").document(conversation.id)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateMessage(ctx, conversation.id, messageId) {
+                        it.copy(visibleToUids = conversation.memberUids)
+                    }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversation.id)
                 .collection("messages").document(messageId)
-                .update(
-                    mapOf(
-                        "visibleToUids" to conversation.memberUids,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                .update(mapOf("visibleToUids" to conversation.memberUids, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -430,7 +513,11 @@ class ChatRepository(
             recipientKeys[uid] = CryptoEngine.getLocalIdentityPublicKeyBase64(context, uid)
             for (memberId in conversation.memberUids) {
                 if (memberId == uid) continue
-                val pub = db.collection("users").document(memberId).get().await().getString("identityKeyPublic").orEmpty()
+                val pub = if (isFirestoreActive()) {
+                    db!!.collection("users").document(memberId).get().await().getString("identityKeyPublic").orEmpty()
+                } else {
+                    LocalVaultStore.getProfile(context, memberId)?.identityKeyPublic.orEmpty()
+                }
                 if (pub.isNotBlank()) recipientKeys[memberId] = pub
             }
             val envelope = CryptoEngine.encryptForRecipients(
@@ -438,7 +525,19 @@ class ChatRepository(
                 recipientPublicKeysByUid = recipientKeys,
                 ratchetCounter = message.ratchetCounter
             )
-            db.collection("conversations").document(conversation.id)
+            if (!isFirestoreActive()) {
+                LocalVaultStore.updateMessage(context, conversation.id, message.id) {
+                    it.copy(
+                        ciphertext = envelope.ciphertextBase64,
+                        iv = envelope.ivBase64,
+                        wrappedKeyByUid = envelope.wrappedKeyByUid,
+                        edited = true,
+                        updatedAt = Timestamp.now()
+                    )
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversation.id)
                 .collection("messages").document(message.id)
                 .update(
                     mapOf(
@@ -461,7 +560,15 @@ class ChatRepository(
     suspend fun deleteMessageForEveryone(conversationId: String, messageId: String): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("conversations").document(conversationId)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateMessage(ctx, conversationId, messageId) {
+                        it.copy(deletedForEveryone = true, ciphertext = "", aiPlaintext = "")
+                    }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversationId)
                 .collection("messages").document(messageId)
                 .update(
                     mapOf(
@@ -483,7 +590,13 @@ class ChatRepository(
     suspend fun togglePinMessage(conversationId: String, messageId: String, pinned: Boolean): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("conversations").document(conversationId)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateMessage(ctx, conversationId, messageId) { it.copy(pinned = pinned) }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversationId)
                 .collection("messages").document(messageId)
                 .update(mapOf("pinned" to pinned, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
@@ -499,7 +612,13 @@ class ChatRepository(
         return try {
             val uid = requireUserId()
             val next = if (uid in message.starredByUids) message.starredByUids - uid else message.starredByUids + uid
-            db.collection("conversations").document(conversationId)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateMessage(ctx, conversationId, message.id) { it.copy(starredByUids = next) }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversationId)
                 .collection("messages").document(message.id)
                 .update(mapOf("starredByUids" to next, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
@@ -516,7 +635,13 @@ class ChatRepository(
             val uid = requireUserId()
             val next = message.reactions.toMutableMap()
             if (next[uid] == emoji) next.remove(uid) else next[uid] = emoji
-            db.collection("conversations").document(conversationId)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateMessage(ctx, conversationId, message.id) { it.copy(reactions = next) }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversationId)
                 .collection("messages").document(message.id)
                 .update(mapOf("reactions" to next, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
@@ -533,7 +658,8 @@ class ChatRepository(
         messages: List<ChatMessage>,
         sendReadReceipt: Boolean
     ) {
-        val uid = auth.currentUser?.uid ?: return
+        if (!isFirestoreActive()) return
+        val uid = auth?.currentUser?.uid ?: return
         for (msg in messages) {
             if (msg.senderUid != uid && msg.senderType == "human") {
                 val alreadyRead = uid in msg.readByUids
@@ -541,7 +667,7 @@ class ChatRepository(
                 if (msg.deliveryStatus != targetStatus || (sendReadReceipt && !alreadyRead)) {
                     val nextReadBy = if (sendReadReceipt) (msg.readByUids + uid).distinct() else msg.readByUids
                     runCatching {
-                        db.collection("conversations").document(conversationId)
+                        db!!.collection("conversations").document(conversationId)
                             .collection("messages").document(msg.id)
                             .update(
                                 mapOf(
@@ -563,14 +689,15 @@ class ChatRepository(
         allowTypingBroadcast: Boolean,
         allowRecordingBroadcast: Boolean
     ) {
-        val uid = auth.currentUser?.uid ?: return
+        if (!isFirestoreActive()) return
+        val uid = auth?.currentUser?.uid ?: return
         val nextTyping = if (isTyping && allowTypingBroadcast) (conversation.typingUids + uid).distinct()
         else conversation.typingUids - uid
         val nextRec = if (isRecording && allowRecordingBroadcast) (conversation.recordingUids + uid).distinct()
         else conversation.recordingUids - uid
         if (nextTyping != conversation.typingUids || nextRec != conversation.recordingUids) {
             runCatching {
-                db.collection("conversations").document(conversation.id).update(
+                db!!.collection("conversations").document(conversation.id).update(
                     mapOf(
                         "typingUids" to nextTyping,
                         "recordingUids" to nextRec,
@@ -584,7 +711,13 @@ class ChatRepository(
     suspend fun updateDisappearingTimer(conversationId: String, seconds: Long): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("conversations").document(conversationId)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateConversation(ctx, conversationId) { it.copy(disappearingSeconds = seconds) }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversationId)
                 .update(mapOf("disappearingSeconds" to seconds, "updatedAt" to FieldValue.serverTimestamp()))
                 .await()
             Result.success(Unit)
@@ -606,7 +739,21 @@ class ChatRepository(
     ): Result<Unit> {
         return try {
             requireUserId()
-            db.collection("conversations").document(conversationId)
+            if (!isFirestoreActive()) {
+                appContext?.let { ctx ->
+                    LocalVaultStore.updateConversation(ctx, conversationId) {
+                        it.copy(
+                            title = title.trim().take(120),
+                            description = description.trim().take(500),
+                            announcement = announcement.trim().take(500),
+                            memberUids = memberUids.distinct().take(50),
+                            adminUids = adminUids.distinct().take(20)
+                        )
+                    }
+                }
+                return Result.success(Unit)
+            }
+            db!!.collection("conversations").document(conversationId)
                 .update(
                     mapOf(
                         "title" to title.trim().take(120),
