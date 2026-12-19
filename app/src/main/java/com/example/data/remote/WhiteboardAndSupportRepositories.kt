@@ -41,17 +41,19 @@ class WhiteboardRepository(
         appContext = context.applicationContext
     )
 
-    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+    private fun activeUid(): String? =
+        auth?.currentUser?.uid ?: AuthRepository.currentUserId(appContext)
+
+    private fun isFirestoreActive(): Boolean = db != null && activeUid() != null
 
     private fun requireUserId(): String =
-        AuthRepository.currentUserId(appContext)
-            ?: auth?.currentUser?.uid
+        activeUid()
             ?: throw IllegalStateException("Please sign in with your mobile number.")
 
     fun observeWhiteboards(userId: String): Flow<List<Whiteboard>> = flow {
         val ctx = appContext
-        if (!isFirestoreActive() && ctx != null) {
-            emitAll(LocalVaultStore.observeWhiteboards(ctx, userId))
+        if (!isFirestoreActive()) {
+            if (ctx != null) emitAll(LocalVaultStore.observeWhiteboards(ctx, userId))
             return@flow
         }
         val firestore = db ?: return@flow
@@ -63,7 +65,11 @@ class WhiteboardRepository(
                     snap.toObjects(Whiteboard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
-                .catch { if (ctx != null) emitAll(LocalVaultStore.observeWhiteboards(ctx, userId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "whiteboards")
+                    emit(emptyList())
+                }
         )
     }
 
@@ -80,7 +86,11 @@ class WhiteboardRepository(
                     snap.toObjects(WhiteboardStroke::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
-                .catch { emitAll(LocalVaultStore.observeStrokes(boardId, userId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "whiteboards/$boardId/strokes")
+                    emit(emptyList())
+                }
         )
     }
 
@@ -204,17 +214,19 @@ class SupportRepository(
         appContext = context.applicationContext
     )
 
-    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+    private fun activeUid(): String? =
+        auth?.currentUser?.uid ?: AuthRepository.currentUserId(appContext)
+
+    private fun isFirestoreActive(): Boolean = db != null && activeUid() != null
 
     private fun requireUserId(): String =
-        AuthRepository.currentUserId(appContext)
-            ?: auth?.currentUser?.uid
+        activeUid()
             ?: throw IllegalStateException("Please sign in with your mobile number.")
 
     fun observeMyTickets(userId: String): Flow<List<SupportTicket>> = flow {
         val ctx = appContext
-        if (!isFirestoreActive() && ctx != null) {
-            emitAll(LocalVaultStore.observeTickets(ctx, userId))
+        if (!isFirestoreActive()) {
+            if (ctx != null) emitAll(LocalVaultStore.observeTickets(ctx, userId))
             return@flow
         }
         val firestore = db ?: return@flow
@@ -226,7 +238,11 @@ class SupportRepository(
                     snap.toObjects(SupportTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
-                .catch { if (ctx != null) emitAll(LocalVaultStore.observeTickets(ctx, userId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "support_tickets")
+                    emit(emptyList())
+                }
         )
     }
 
@@ -243,7 +259,11 @@ class SupportRepository(
                     snap.toObjects(SupportMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
-                .catch { emitAll(LocalVaultStore.observeTicketMessages(ticketId, userId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "support_tickets/$ticketId/messages")
+                    emit(emptyList())
+                }
         )
     }
 

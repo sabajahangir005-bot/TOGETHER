@@ -39,18 +39,20 @@ class CollaborationRepository(
         appContext = context.applicationContext
     )
 
-    private fun isFirestoreActive(): Boolean = db != null && auth?.currentUser != null
+    private fun activeUid(): String? =
+        auth?.currentUser?.uid ?: AuthRepository.currentUserId(appContext)
+
+    private fun isFirestoreActive(): Boolean = db != null && activeUid() != null
 
     private fun requireUserId(): String =
-        AuthRepository.currentUserId(appContext)
-            ?: auth?.currentUser?.uid
+        activeUid()
             ?: throw IllegalStateException("Please sign in with your mobile number before accessing collaboration rooms.")
 
     // --- TOGETHER WATCH ---
     fun observeWatchRooms(userId: String): Flow<List<WatchRoom>> = flow {
         val ctx = appContext
-        if (!isFirestoreActive() && ctx != null) {
-            emitAll(LocalVaultStore.observeWatchRooms(ctx, userId))
+        if (!isFirestoreActive()) {
+            if (ctx != null) emitAll(LocalVaultStore.observeWatchRooms(ctx, userId))
             return@flow
         }
         val firestore = db ?: return@flow
@@ -62,14 +64,18 @@ class CollaborationRepository(
                     snap.toObjects(WatchRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
-                .catch { if (ctx != null) emitAll(LocalVaultStore.observeWatchRooms(ctx, userId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "watch_rooms")
+                    emit(emptyList())
+                }
         )
     }
 
     fun observeWatchRoom(roomId: String): Flow<WatchRoom?> = flow {
         val ctx = appContext
-        if (!isFirestoreActive() && ctx != null) {
-            emitAll(LocalVaultStore.observeWatchRoom(ctx, roomId))
+        if (!isFirestoreActive()) {
+            if (ctx != null) emitAll(LocalVaultStore.observeWatchRoom(ctx, roomId))
             return@flow
         }
         val firestore = db ?: return@flow
@@ -80,7 +86,11 @@ class CollaborationRepository(
                     if (!snap.exists()) null
                     else snap.toObject(WatchRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
-                .catch { if (ctx != null) emitAll(LocalVaultStore.observeWatchRoom(ctx, roomId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.GET, "watch_rooms/$roomId")
+                    emit(null)
+                }
         )
     }
 
@@ -97,7 +107,11 @@ class CollaborationRepository(
                     snap.toObjects(WatchChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
-                .catch { emitAll(LocalVaultStore.observeWatchChat(roomId, currentUserId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "watch_rooms/$roomId/chat")
+                    emit(emptyList())
+                }
         )
     }
 
@@ -207,8 +221,8 @@ class CollaborationRepository(
     // --- DUAL SCREEN MODE ---
     fun observeDualSessions(userId: String): Flow<List<DualSession>> = flow {
         val ctx = appContext
-        if (!isFirestoreActive() && ctx != null) {
-            emitAll(LocalVaultStore.observeDualSessions(ctx, userId))
+        if (!isFirestoreActive()) {
+            if (ctx != null) emitAll(LocalVaultStore.observeDualSessions(ctx, userId))
             return@flow
         }
         val firestore = db ?: return@flow
@@ -220,14 +234,18 @@ class CollaborationRepository(
                     snap.toObjects(DualSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                 }
-                .catch { if (ctx != null) emitAll(LocalVaultStore.observeDualSessions(ctx, userId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.LIST, "dual_sessions")
+                    emit(emptyList())
+                }
         )
     }
 
     fun observeDualSession(sessionId: String): Flow<DualSession?> = flow {
         val ctx = appContext
-        if (!isFirestoreActive() && ctx != null) {
-            emitAll(LocalVaultStore.observeDualSession(ctx, sessionId))
+        if (!isFirestoreActive()) {
+            if (ctx != null) emitAll(LocalVaultStore.observeDualSession(ctx, sessionId))
             return@flow
         }
         val firestore = db ?: return@flow
@@ -238,7 +256,11 @@ class CollaborationRepository(
                     if (!snap.exists()) null
                     else snap.toObject(DualSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
-                .catch { if (ctx != null) emitAll(LocalVaultStore.observeDualSession(ctx, sessionId)) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    handleFirestoreError(error, OperationType.GET, "dual_sessions/$sessionId")
+                    emit(null)
+                }
         )
     }
 
